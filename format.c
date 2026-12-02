@@ -2223,6 +2223,7 @@ format_cb_pane_private_modes(struct format_tree *ft)
 		{ MODE_KCURSOR,		1 },	/* DECCKM */
 		{ MODE_ORIGIN,		6 },	/* DECOM */
 		{ MODE_WRAP,		7 },	/* DECAWM */
+		{ MODE_BIDI,		8 },	/* ANSI bidi (CSI 8 h) */
 		{ MODE_CURSOR_BLINKING,	12 },	/* cursor blinking */
 		{ MODE_CURSOR,		25 },	/* DECTCEM */
 		{ MODE_MOUSE_STANDARD,	1000 },	/* mouse normal tracking */
@@ -2234,6 +2235,7 @@ format_cb_pane_private_modes(struct format_tree *ft)
 		{ MODE_BRACKETPASTE,	2004 },	/* bracketed paste */
 		{ MODE_SYNC,		2026 },	/* synchronized output */
 		{ MODE_THEME_UPDATES,	2031 },	/* theme update notifications */
+		{ MODE_BIDI_AUTO,	2501 },	/* bidi auto-detect */
 	};
 	int	 mode;
 	char	*value = NULL, *tmp;
