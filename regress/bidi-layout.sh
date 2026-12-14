@@ -51,9 +51,7 @@ PLAIN_SHOWN="$HE abc"
 #   commands, and attach a client to it from an outer pane, capturing the
 #   bytes the client writes in $RAW.
 start() {
-	$TMUX kill-server 2>/dev/null
-	$TMUX2 kill-server 2>/dev/null
-	sleep 0.5
+	stop_servers
 	: >"$RAW"
 	rm -f "$GO"
 	$TMUX2 new -d -x81 -y6 "$1" || exit 1
@@ -84,11 +82,20 @@ check_line() {
 	fi
 }
 
-# has <case> <yes|no> <printf string>
+# holds <printf string>
 #   Whether the captured bytes (SGR removed) hold the string.
-has() {
+holds() {
 	sed "s/$ESC\[[0-9;]*m//g" "$RAW" >"$OUT"
-	if LC_ALL=C grep -Fq -- "$(printf '%b' "$3")" "$OUT"; then
+	LC_ALL=C grep -Fq -- "$(printf '%b' "$1")" "$OUT"
+}
+
+# has <case> <yes|no> <printf string>
+#   Whether the captured bytes hold the string, waiting for pipe-pane to
+#   write them first.
+has() {
+	if [ "$2" = yes ] && wait_until holds "$3" 2>/dev/null; then
+		found=yes
+	elif sleep 0.5 && holds "$3"; then
 		found=yes
 	else
 		found=no
@@ -102,6 +109,7 @@ has() {
 
 start "$RTL_PANE" "$PLAIN_PANE"
 $TMUX2 set -p -t:.1 bidi-layout on || exit 1
+[ "$($TMUX2 show -pv -t:.1 bidi-layout)" = on ] || exit 1
 if [ "$($TMUX2 display -p -t:.1 '#{pane_bidi_layout}')" != 1 ]; then
 	echo "tmux built without FriBidi: skipped"
 	exit 0
@@ -163,6 +171,7 @@ fi
 start "printf '\\033[8h\\033[2 k\\n$HE abc (x)'; exec sleep 100" "$PLAIN_PANE"
 check_line "before copy mode" 1 "$RTL_SHOWN│"
 $TMUX2 copy-mode -t:.0 || exit 1
+wait_for_text "[0/" line 0 >/dev/null 2>&1 || fail "copy mode not shown"
 check_line "copy mode" 1 "$RTL_SHOWN│"
 $TMUX2 send -t:.0 -X select-line || exit 1
 $TMUX2 send -t:.0 -X copy-selection-and-cancel || exit 1

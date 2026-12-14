@@ -2,9 +2,9 @@
 
 # Test that a directional isolate control (U+2066 .. U+2069) printed at
 # column 0 is dropped, with BDSM (SM 8) on or off, as upstream tmux does and as
-# kitty does (kitty/screen.c:3789-3792, kitty_tests/bidi.py
-# test_leading_isolates_dropped): a zero width character joins the cell left
-# of the cursor, and column 0 has none (decision 3). A control printed after
+# kitty does (kitty_tests/bidi.py test_leading_isolates_dropped): a zero
+# width character joins the cell left of the cursor, and column 0 has none. A
+# control printed after
 # the first character joins that cell.
 
 PATH=/bin:/usr/bin
@@ -53,7 +53,6 @@ check() {
 	fi
 }
 
-# Decision 3: these kept the control at column 0 before; it is dropped now.
 check 1 "\033[8h${PDI}abc" 1 "abc"
 check 2 "${PDI}abc" 1 "abc"
 check 3 "\033[8h${LRI}\r\nx" 1,2 "\nx"

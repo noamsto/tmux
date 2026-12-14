@@ -52,9 +52,7 @@ VISUAL="$(printf '%32s' '')abc םולש"
 #   the outer setup. With stop, the outer server is stopped while the client
 #   attaches, until its queries have timed out.
 start() {
-	$TMUX kill-server 2>/dev/null
-	$TMUX2 kill-server 2>/dev/null
-	sleep 0.5
+	stop_servers
 	: >"$RAW"
 	: >"$KEYS"
 	rm -f "$GO"
@@ -109,6 +107,7 @@ last() {
 
 # has <case> <yes|no> <printf string>
 has() {
+	sleep 0.5
 	if [ -n "$(offset "$3")" ]; then
 		found=yes
 	else
@@ -141,6 +140,7 @@ feature() {
 
 $TMUX2 new -d "sleep 10" || exit 1
 $TMUX2 set -p bidi-layout on || exit 1
+[ "$($TMUX2 show -pv bidi-layout)" = on ] || exit 1
 if [ "$($TMUX2 display -p '#{pane_bidi_layout}')" != 1 ]; then
 	echo "tmux built without FriBidi: skipped"
 	exit 0
@@ -152,6 +152,7 @@ fi
 start "" ""
 shown "reply: laid out" "$VISUAL"
 feature "reply: feature" yes
+sleep 0.5
 before=$(offset "$LOGICAL")
 mode=$(offset '\033[8l')
 after=$(offset 'abc \327\235\327\225\327\234\327\251')
@@ -168,6 +169,7 @@ has "reply 2: no implicit mode on detach" no '\033[8h'
 #    controls, and the late reply is not taken as keys.
 start "" "" stop
 shown "no reply: as written" "$LOGICAL"
+sleep 1
 feature "no reply: feature" no
 has "no reply: no explicit mode" no '\033[8l'
 has "no reply: no implicit mode" no '\033[8h'
