@@ -207,7 +207,7 @@ $TMUX2 send-keys -t %0 -l "printf a" || exit 1
 $TMUX2 send-keys -t %0 Enter || exit 1
 sleep 1
 tail -c "+$((before + 1))" "$RAW" | sed "s/$ESC\[[0-9;]*m//g" >"$SGRLESS"
-expect ownpdi-key "a\033[?25l\033[32C ${PDI}${PDI}" \
+expect ownpdi-key "\033[?25la\033[32C ${PDI}${PDI}" \
     "the character, then the last cell rewritten and closed"
 expect_count ownpdi-key "$FSI" 0 "FSI (the row is not redrawn)"
 expect_count ownpdi-key "אני" 0 "redraws of the row text"
