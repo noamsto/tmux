@@ -176,23 +176,6 @@ static const struct tty_feature tty_feature_usstyle = {
 	0
 };
 
-/* Outer bidi mode for rows a bidi pane owns, isolate regions on other rows. */
-static const char *const tty_feature_bidi_capabilities[] = {
-	"Enbidi=\\E[8h",
-	"Dsbidi=\\E[8l",
-	"Enbida=\\E[?2501h",
-	"Dsbida=\\E[?2501l",
-	"Enbidr=\\E[2 k",
-	"Dsbidr=\\E[0 k",
-	"Bidireg",
-	NULL
-};
-static const struct tty_feature tty_feature_bidi = {
-	"bidi",
-	tty_feature_bidi_capabilities,
-	0
-};
-
 /* Terminal supports bracketed paste. */
 static const char *const tty_feature_bpaste_capabilities[] = {
 	"Enbp=\\E[?2004h",
@@ -261,6 +244,21 @@ static const char *const tty_feature_strikethrough_capabilities[] = {
 static const struct tty_feature tty_feature_strikethrough = {
 	"strikethrough",
 	tty_feature_strikethrough_capabilities,
+	0
+};
+
+/*
+ * Terminal supports the bidi mode (BDSM, mode 8): reset, the terminal shows
+ * text in the order written (explicit), so tmux lays out bidi panes itself.
+ */
+static const char *const tty_feature_bidi_capabilities[] = {
+	"Dsbidi=\\E[8l",
+	"Enbidi=\\E[8h",
+	NULL
+};
+static const struct tty_feature tty_feature_bidi = {
+	"bidi",
+	tty_feature_bidi_capabilities,
 	0
 };
 

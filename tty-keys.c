@@ -77,6 +77,8 @@ static int	tty_keys_program_status(struct tty *, const char *, size_t,
 		    size_t *, int);
 static int	tty_keys_sync(struct tty *, const char *, size_t, size_t *,
 		    int);
+static int	tty_keys_bidi(struct tty *, const char *, size_t, size_t *,
+		    int);
 #ifdef ENABLE_IMAGES
 static int	tty_keys_kitty_graphics(struct tty *, const char *, size_t,
 		    size_t *, int);
@@ -98,6 +100,7 @@ static const struct {
 	{ KEYC_REPORT_CLIPBOARD, tty_keys_clipboard },
 	{ KEYC_REPORT_PROGRAM_STATUS, tty_keys_program_status },
 	{ KEYC_REPORT_SYNC, tty_keys_sync },
+	{ KEYC_REPORT_BIDI, tty_keys_bidi },
 	{ KEYC_REPORT_DA, tty_keys_device_attributes },
 	{ KEYC_REPORT_DA2, tty_keys_device_attributes2 },
 	{ KEYC_REPORT_XDA, tty_keys_extended_device_attributes },
@@ -1603,6 +1606,62 @@ tty_keys_sync(struct tty *tty, const char *buf, size_t len, size_t *size,
 	log_debug("%s: received DECRPM %.*s", c->name, (int)*size, buf);
 	tty->flags |= TTY_HAVESYNC;
 
+	return (0);
+}
+
+/*
+ * Handle a bidi mode (BDSM) response, \033[8;Ps$y. A terminal that can be in
+ * explicit mode (Ps 1, 2 or 4) gets the bidi feature. A reply after the
+ * request timed out is consumed but not used. Returns 0 for success, -1 for
+ * failure, 1 for partial.
+ */
+static int
+tty_keys_bidi(struct tty *tty, const char *buf, size_t len, size_t *size,
+    int apply)
+{
+	struct client		*c = tty->client;
+	static const char	 prefix[] = "\033[8;";
+	size_t			 i;
+	int			 status, had;
+
+	*size = 0;
+
+	for (i = 0; i < (sizeof prefix) - 1; i++) {
+		if (i == len)
+			return (1);
+		if (buf[i] != prefix[i])
+			return (-1);
+	}
+	if (i == len)
+		return (1);
+	if (buf[i] < '0' || buf[i] > '4')
+		return (-1);
+	status = buf[i++] - '0';
+	if (i == len)
+		return (1);
+	if (buf[i++] != '$')
+		return (-1);
+	if (i == len)
+		return (1);
+	if (buf[i++] != 'y')
+		return (-1);
+	*size = i;
+	if (!apply)
+		return (0);
+
+	log_debug("%s: received DECRPM %.*s", c->name, (int)*size, buf);
+	if (tty->flags & TTY_HAVEBIDI)
+		return (0);
+	tty->flags |= TTY_HAVEBIDI;
+	tty->bidi_reply = status;
+	if (status != 1 && status != 2 && status != 4)
+		return (0);
+
+	had = tty_has_bidi(tty);
+	tty_parse_client_features(c, "bidi", ",");
+	tty_update_features(tty);
+	if (!had && tty_has_bidi(tty))
+		tty_putcode(tty, TTYC_DSBIDI);
 	return (0);
 }
 

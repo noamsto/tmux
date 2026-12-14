@@ -70,18 +70,13 @@ static void	tty_redraw_region(struct tty *, const struct tty_ctx *);
 static void	tty_emulate_repeat(struct tty *, enum tty_code_code,
 		    enum tty_code_code, u_int);
 static void	tty_draw_pane(struct tty *, const struct tty_ctx *, u_int);
-static int	tty_bidi_controls(struct tty *, const struct tty_ctx *, u_int);
-static void	tty_bidi_free_rows(struct tty *);
+static int	tty_bidi_redraw(struct tty *, const struct tty_ctx *, u_int,
+		    u_int);
 
 #define tty_use_margin(tty) \
 	(tty->term->flags & TERM_DECSLRM)
 #define tty_full_width(tty, ctx) \
 	((ctx)->xoff == 0 && (ctx)->sx >= (tty)->sx)
-#define tty_bidi_shared(tty, ctx) \
-	(((ctx)->style_ctx.bidi & TTY_STYLE_BIDI_ISOLATE) && \
-	!tty_full_width(tty, ctx))
-#define tty_bidi_drawn(tty, ctx) \
-	((ctx)->flush != 0 && (ctx)->flush == (tty)->bidi_flush)
 
 #define TTY_BLOCK_INTERVAL (100000 /* 100 milliseconds */)
 #define TTY_BLOCK_GRACE (10000 /* 10 milliseconds */)
@@ -427,17 +422,9 @@ tty_start_tty(struct tty *tty)
 		} else
 			tty_putcode(tty, TTYC_CLEAR);
 	}
-	tty->flags &= ~(TTY_BIDI|TTY_BIDIBDSM|TTY_BIDIAUTO|TTY_BIDIRTL);
-	tty_bidi_free_rows(tty);
-	if (!options_get_number(global_options, "clear-on-attach") &&
-	    tty_has_bidi(tty)) {
-		/*
-		 * Without SMCUP the terminal keeps the bidi mode a shell left
-		 * on, and isolate regions need it off. SMCUP clears it.
-		 */
-		tty_puts(tty, "\033[8l");
-	}
 	tty_putcode(tty, TTYC_SMKX);
+	if (tty_has_bidi(tty))
+		tty_putcode(tty, TTYC_DSBIDI);
 
 	if (tty_acs_needed(tty))
 		log_debug("%s: using capabilities for ACS", c->name);
@@ -495,6 +482,10 @@ tty_send_requests(struct tty *tty)
 		tty_puts(tty, "\033[?2026$p");
 	if (~flags & TTY_HAVEPROGRAMSTATUS)
 		tty_puts(tty, "\033]7501;?\033\\");
+#ifdef HAVE_FRIBIDI
+	if (~flags & TTY_HAVEBIDI)
+		tty_puts(tty, "\033[8$p");
+#endif
 
 #ifdef ENABLE_IMAGES
 	if (tty_term_flag(term, TTYC_XT) && (~flags & TTY_HAVEKITTYGRAPHICS))
@@ -616,14 +607,14 @@ tty_stop_tty(struct tty *tty)
 
 	if (tty_use_margin(tty))
 		tty_raw(tty, tty_term_string(tty->term, TTYC_DSMG));
-	if (tty->flags & TTY_BIDIAUTO)
-		tty_raw(tty, tty_term_string(tty->term, TTYC_DSBIDA));
-	if (tty->flags & TTY_BIDIRTL)
-		tty_raw(tty, tty_term_string(tty->term, TTYC_DSBIDR));
-	if (tty->flags & TTY_BIDIBDSM)
-		tty_raw(tty, tty_term_string(tty->term, TTYC_DSBIDI));
-	tty->flags &= ~(TTY_BIDI|TTY_BIDIBDSM|TTY_BIDIAUTO|TTY_BIDIRTL);
-	tty_bidi_free_rows(tty);
+
+	/*
+	 * Put a terminal that was in implicit bidi mode back in it, on the
+	 * screen where it was asked.
+	 */
+	if (tty_has_bidi(tty) && tty->bidi_reply == 1)
+		tty_raw(tty, tty_term_string(tty->term, TTYC_ENBIDI));
+
 	if (options_get_number(global_options, "clear-on-attach"))
 		tty_raw(tty, tty_term_string(tty->term, TTYC_RMCUP));
 	else
@@ -666,7 +657,6 @@ tty_free(struct tty *tty)
 #ifdef ENABLE_IMAGES
 	image_tty_free(tty, 0);
 #endif
-	tty_bidi_free_rows(tty);
 }
 
 void
@@ -698,564 +688,22 @@ tty_update_features(struct tty *tty)
 	}
 }
 
-/* Does this terminal want per-pane bidi? */
+/* Does this client lay out panes that use bidi? */
+#ifdef HAVE_FRIBIDI
 int
 tty_has_bidi(struct tty *tty)
 {
-	return (tty->term != NULL &&
-	    (tty->client->flags & CLIENT_UTF8) &&
-	    tty_term_flag(tty->term, TTYC_BIDIREG) &&
-	    tty_term_has(tty->term, TTYC_ENBIDI));
-}
-
-/* Get the bidi style flags for a pane. */
-int
-tty_pane_bidi(struct window_pane *wp)
-{
-	int	mode = wp->base.mode;
-
-	if (~mode & MODE_BIDI)
+	if (tty->term == NULL || (~tty->client->flags & CLIENT_UTF8))
 		return (0);
-	if (mode & MODE_BIDI_AUTO)
-		return (TTY_STYLE_BIDI_AUTO);
-	if (mode & MODE_BIDI_RTL)
-		return (TTY_STYLE_BIDI_RTL);
+	return (tty_term_has(tty->term, TTYC_DSBIDI));
+}
+#else
+int
+tty_has_bidi(__unused struct tty *tty)
+{
 	return (0);
 }
-
-/*
- * Get the bidi style flags for a segment showing a pane: a bidi pane is
- * wrapped in an isolate, and every pane's own isolates are balanced.
- */
-int
-tty_segment_bidi(struct window_pane *wp)
-{
-	if (~wp->base.mode & MODE_BIDI)
-		return (TTY_STYLE_BIDI_BALANCE);
-	return (tty_pane_bidi(wp)|TTY_STYLE_BIDI_ISOLATE|
-	    TTY_STYLE_BIDI_BALANCE);
-}
-
-/*
- * Does a bidi pane own its rows on this terminal, so they use the outer bidi
- * mode? It must fill the terminal width alone: this is tty_full_width on the
- * pane's context, and no other floating pane may overlap it. A floating pane
- * filling the width on top owns its rows. No pane owns its rows beside a
- * side status, which is on all of them. tty_full_width ignores the window
- * offset, so a pane in a window bigger than the terminal must also reach the
- * right edge of the part shown.
- */
-int
-tty_bidi_owner(struct tty *tty, struct window_pane *wp)
-{
-	struct window_pane	*fwp;
-	u_int			 ox, oy, sx, sy;
-
-	if (!tty_has_bidi(tty) || status_side_size(tty->client) != 0)
-		return (0);
-	if (!window_pane_is_visible(wp) || wp->layout_cell == NULL)
-		return (0);
-	if (~wp->base.mode & MODE_BIDI)
-		return (0);
-	TAILQ_FOREACH(fwp, &wp->window->panes, entry) {
-		if (fwp != wp &&
-		    window_pane_is_visible(fwp) &&
-		    window_pane_floating_overlaps(fwp, wp))
-			return (0);
-	}
-	if (tty_window_offset(tty, &ox, &oy, &sx, &sy) && wp->sx < ox + sx)
-		return (0);
-	return (wp->xoff == 0 && wp->sx >= tty->sx);
-}
-
-/*
- * Get the terminal rows y0 to y1 - 1 a pane owns on this terminal, with the
- * offsets screen_write_set_client_cb uses. Return 0 if it owns none.
- */
-static int
-tty_bidi_owner_rows(struct tty *tty, struct window_pane *wp, u_int *y0,
-    u_int *y1)
-{
-	struct client	*c = tty->client;
-	u_int		 ox, oy, sx, sy, top = 0;
-	int		 start, end;
-
-	if (!tty_bidi_owner(tty, wp))
-		return (0);
-	tty_window_offset(tty, &ox, &oy, &sx, &sy);
-	if (status_at_line(c) == 0)
-		top = status_line_size(c);
-	start = wp->yoff - (int)oy;
-	end = start + (int)wp->sy;
-	if (start < 0)
-		start = 0;
-	if (end > (int)sy)
-		end = sy;
-	start += top;
-	end += top;
-	if (end > (int)tty->sy)
-		end = tty->sy;
-	if (start >= end)
-		return (0);
-	*y0 = start;
-	*y1 = end;
-	return (1);
-}
-
-/*
- * Build the outer rows of window w on this terminal, indexed by terminal row.
- * The map is NULL if there are none.
- */
-static void
-tty_bidi_rows(struct tty *tty, struct window *w, u_char **map, u_int *n)
-{
-	struct window_pane	*wp;
-	u_int			 y0, y1;
-
-	*map = NULL;
-	*n = tty->sy;
-
-	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if (!tty_bidi_owner_rows(tty, wp, &y0, &y1))
-			continue;
-		if (*map == NULL)
-			*map = xcalloc(tty->sy, 1);
-		memset(*map + y0, 1, y1 - y0);
-	}
-}
-
-/* Do these outer rows differ from those stored for this terminal? */
-static int
-tty_bidi_rows_differ(struct tty *tty, const u_char *map, u_int n)
-{
-	if (map == NULL || tty->bidi_rows == NULL)
-		return (map != tty->bidi_rows);
-	if (n != tty->bidi_nrows)
-		return (1);
-	return (memcmp(map, tty->bidi_rows, n) != 0);
-}
-
-/*
- * Have the outer rows of window w changed since they were stored? No two
- * owners share a row, so the rows match if every owned row is stored and as
- * many are.
- */
-int
-tty_bidi_rows_changed(struct tty *tty, struct window *w)
-{
-	struct window_pane	*wp;
-	u_int			 y, y0, y1, n = 0;
-
-	if (tty->bidi_rows != NULL && tty->bidi_nrows != tty->sy)
-		return (1);
-	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if (!tty_bidi_owner_rows(tty, wp, &y0, &y1))
-			continue;
-		for (y = y0; y < y1; y++) {
-			if (!tty_bidi_outer_row(tty, y))
-				return (1);
-		}
-		n += y1 - y0;
-	}
-	for (y = 0; y < tty->bidi_nrows; y++) {
-		if (tty->bidi_rows[y])
-			n--;
-	}
-	return (n != 0);
-}
-
-/* Forget the stored outer rows. */
-static void
-tty_bidi_free_rows(struct tty *tty)
-{
-	free(tty->bidi_rows);
-	tty->bidi_rows = NULL;
-	tty->bidi_nrows = 0;
-}
-
-/* Is terminal row y an outer row? */
-int
-tty_bidi_outer_row(struct tty *tty, u_int y)
-{
-	return (y < tty->bidi_nrows && tty->bidi_rows[y]);
-}
-
-/*
- * Note whether a visible pane of window w uses bidi and store its outer rows.
- * If they change, the terminal leaves the outer bidi mode and is cleared, so it
- * forgets the bidi state it stored for each row before the redraw.
- */
-void
-tty_set_bidi(struct tty *tty, struct window *w)
-{
-	struct window_pane	*wp;
-	u_char			*map;
-	u_int			 n;
-	int			 on = 0;
-
-	if (!tty_has_bidi(tty))
-		return;
-
-	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if (window_pane_is_visible(wp) && (wp->base.mode & MODE_BIDI)) {
-			on = 1;
-			break;
-		}
-	}
-
-	tty_bidi_rows(tty, w, &map, &n);
-	if (tty_bidi_rows_differ(tty, map, n)) {
-		tty_reset(tty);
-		if (tty->flags & TTY_BIDIBDSM)
-			tty_putcode(tty, TTYC_DSBIDI);
-		tty_putcode(tty, TTYC_DSBIDA);
-		tty_putcode(tty, TTYC_DSBIDR);
-		tty->flags &= ~(TTY_BIDIBDSM|TTY_BIDIAUTO|TTY_BIDIRTL);
-		tty_putcode(tty, TTYC_CLEAR);
-		tty->cx = tty->cy = UINT_MAX;
-		log_debug("%s: bidi outer rows changed", tty->client->name);
-	}
-	tty_bidi_free_rows(tty);
-	tty->bidi_rows = map;
-	tty->bidi_nrows = (map == NULL ? 0 : n);
-
-	if (!on && (~tty->flags & TTY_BIDI))
-		return;
-	if (on)
-		tty->flags |= TTY_BIDI;
-	else
-		tty->flags &= ~TTY_BIDI;
-	log_debug("%s: bidi %s", tty->client->name, on ? "on" : "off");
-}
-
-/* Set the bidi style flags for a pane for this terminal. */
-void
-tty_set_bidi_ctx(struct tty *tty, struct tty_ctx *ctx)
-{
-	struct window_pane	*wp = ctx->arg;
-	u_int			 y;
-
-	ctx->style_ctx.bidi = 0;
-	if ((~tty->flags & TTY_BIDI) || wp == NULL)
-		return;
-
-	/*
-	 * Use the stored outer rows, which the terminal was last cleared for,
-	 * not the panes now: the first visible row of the pane decides.
-	 */
-	if (wp->yoff < (int)ctx->woy)
-		y = ctx->yoff - wp->yoff;
-	else
-		y = ctx->yoff - ctx->woy;
-	if ((wp->base.mode & MODE_BIDI) &&
-	    tty_full_width(tty, ctx) &&
-	    tty_bidi_outer_row(tty, y)) {
-		ctx->style_ctx.bidi = tty_pane_bidi(wp)|TTY_STYLE_BIDI_OUTER;
-		return;
-	}
-	ctx->style_ctx.bidi = tty_segment_bidi(wp);
-
-	/* No repair of a full-width line's isolates follows a terminal op. */
-	if ((ctx->style_ctx.bidi & TTY_STYLE_BIDI_ISOLATE) &&
-	    tty_full_width(tty, ctx))
-		ctx->flags |= TTY_CTX_BIDI_REDRAW;
-}
-
-/*
- * Put the outer bidi mode in the state of the row the next text goes to: on
- * with the paragraph controls of the pane for an outer row, off elsewhere. The
- * paragraph controls are left alone while it is off, the terminal keeps them.
- */
-static void
-tty_bidi_mode(struct tty *tty, int bits)
-{
-	if (~bits & TTY_STYLE_BIDI_OUTER) {
-		if (tty->flags & TTY_BIDIBDSM) {
-			tty_putcode(tty, TTYC_DSBIDI);
-			tty->flags &= ~TTY_BIDIBDSM;
-		}
-		return;
-	}
-	if (~tty->flags & TTY_BIDIBDSM) {
-		if (!tty_has_bidi(tty))
-			return;
-		tty_putcode(tty, TTYC_ENBIDI);
-		tty->flags |= TTY_BIDIBDSM;
-	}
-	if (bits & TTY_STYLE_BIDI_ISOLATE)
-		bits = 0;
-
-	if (bits & TTY_STYLE_BIDI_AUTO) {
-		if (~tty->flags & TTY_BIDIAUTO) {
-			tty_putcode(tty, TTYC_ENBIDA);
-			tty->flags |= TTY_BIDIAUTO;
-		}
-	} else if (tty->flags & TTY_BIDIAUTO) {
-		tty_putcode(tty, TTYC_DSBIDA);
-		tty->flags &= ~TTY_BIDIAUTO;
-	}
-
-	if (bits & TTY_STYLE_BIDI_RTL) {
-		if (~tty->flags & TTY_BIDIRTL) {
-			tty_putcode(tty, TTYC_ENBIDR);
-			tty->flags |= TTY_BIDIRTL;
-		}
-	} else if (tty->flags & TTY_BIDIRTL) {
-		tty_putcode(tty, TTYC_DSBIDR);
-		tty->flags &= ~TTY_BIDIRTL;
-	}
-}
-
-/*
- * Write an isolate initiator. It is stored in the cell left of the cursor, so
- * it is written with no width. At column 0 there is no such cell, so the
- * terminal keeps it for the next cell written there.
- */
-void
-tty_bidi_isolate(struct tty *tty, int bits, u_int x, u_int y)
-{
-	const char	*s;
-
-	tty_bidi_mode(tty, bits);
-	if (bits & TTY_STYLE_BIDI_AUTO)
-		s = "\342\201\250"; /* FSI */
-	else if (bits & TTY_STYLE_BIDI_RTL)
-		s = "\342\201\247"; /* RLI */
-	else
-		s = "\342\201\246"; /* LRI */
-	tty_cursor(tty, x, y);
-	tty_putn(tty, s, 3, 0);
-}
-
-/* Return the size of the isolate controls at the front of the cell. */
-u_int
-tty_bidi_lead_size(const struct grid_cell *gc)
-{
-	const struct utf8_data	*ud = &gc->data;
-	u_int			 n = 0;
-
-	while (n + 2 < ud->size &&
-	    ud->data[n] == 0xe2 &&
-	    ud->data[n + 1] == 0x81 &&
-	    ud->data[n + 2] >= 0xa6 &&
-	    ud->data[n + 2] <= 0xa9)
-		n += 3;
-	return (n);
-}
-
-/*
- * Does the terminal keep a control written at column 0 before this cell with
- * the outer bidi mode on? Only for a cell holding one character from a short
- * list where tmux and the terminal agree it is one column wide: for a cell the
- * terminal makes another width, it drops the control. A line drawing cell is
- * never one: it is written through the line drawing character set one byte at
- * a time.
- */
-int
-tty_bidi_agree(const struct grid_cell *gc)
-{
-	const struct utf8_data	*ud = &gc->data;
-	const u_char		*cp;
-	u_int			 n, c;
-
-	if (ud->width != 1 || (gc->flags & (GRID_FLAG_PADDING|GRID_FLAG_TAB)))
-		return (0);
-	if (gc->attr & GRID_ATTR_CHARSET)
-		return (0);
-	n = tty_bidi_lead_size(gc);
-	cp = ud->data + n;
-	if (ud->size == n + 1)
-		c = cp[0];
-	else if (ud->size == n + 2 && (cp[0] & 0xe0) == 0xc0)
-		c = ((cp[0] & 0x1f) << 6)|(cp[1] & 0x3f);
-	else
-		return (0);
-	return ((c >= 0x20 && c <= 0x7e) ||
-	    (c >= 0xc0 && c <= 0x24f) ||
-	    (c >= 0x386 && c <= 0x4ff) ||
-	    (c >= 0x5d0 && c <= 0x5ea) ||
-	    (c >= 0x620 && c <= 0x64a));
-}
-
-/*
- * Should the isolate controls a pane printed at column 0 be written before
- * the cell at terminal column col? Only at column 0, where the terminal
- * stores them with this cell: elsewhere it would store them with the cell to
- * the left. On an outer row only before a cell tty_bidi_agree accepts; on a
- * region row whatever its width. The terminal drops them when a variation
- * selector later widens the cell, and so does screen_write_combine. A line
- * drawing cell is written through the line drawing character set one byte at
- * a time, so never carries them.
- */
-int
-tty_bidi_keep_lead(int bits, const struct grid_cell *gc, u_int col)
-{
-	if (bits & TTY_STYLE_BIDI_OUTER)
-		return (col == 0 && tty_bidi_agree(gc));
-	if ((bits & (TTY_STYLE_BIDI_ISOLATE|TTY_STYLE_BIDI_BALANCE)) == 0)
-		return (0);
-	return (col == 0 && (~gc->attr & GRID_ATTR_CHARSET));
-}
-
-/*
- * Remove the isolate controls a pane printed at column 0 from the front of the
- * cell. Callers do so unless the terminal will keep them: otherwise a terminal
- * without the bidi mode would get bytes upstream never sent, and elsewhere the
- * terminal would store them with another cell.
- */
-void
-tty_bidi_unlead(struct grid_cell *gc)
-{
-	struct utf8_data	*ud = &gc->data;
-	u_int			 n = tty_bidi_lead_size(gc);
-
-	ud->size -= n;
-	memmove(ud->data, ud->data + n, ud->size);
-}
-
-/* Does this cell hold an isolate control? */
-static int
-tty_bidi_has_control(const struct utf8_data *ud)
-{
-	u_int	i;
-
-	for (i = 0; i + 2 < ud->size; i++) {
-		if (ud->data[i] == 0xe2 &&
-		    ud->data[i + 1] == 0x81 &&
-		    ud->data[i + 2] >= 0xa6 &&
-		    ud->data[i + 2] <= 0xa9)
-			return (1);
-	}
-	return (0);
-}
-
-/*
- * Balance the isolate controls tty_draw_line writes for cells px to px + nx - 1
- * of line py of a segment with bidi style flags bits, where a PDI with no
- * initiator open is dropped: count the initiators left open and the controls
- * written, and find the non-blank cells, which hold anything but a space (a
- * control included) whatever their background. The first cell's leading
- * controls count only if lead is set, because the cell goes to terminal
- * column 0.
- */
-void
-tty_bidi_balance(struct tty *tty, struct screen *s, u_int px, u_int py,
-    u_int nx, int lead, int bits, struct tty_bidi_scan *sc)
-{
-	tty_draw_line_bidi_scan(tty, s, px, py, nx, lead ? 0 : 1,
-	    TTY_STYLE_BIDI_BALANCE|(bits & TTY_STYLE_BIDI_ISOLATE), sc);
-}
-
-/* Write PDIs. */
-static void
-tty_bidi_pdi(struct tty *tty, int bits, u_int n)
-{
-	u_int	i;
-
-	tty_bidi_mode(tty, bits);
-	for (i = 0; i < n; i++)
-		tty_putn(tty, "\342\201\251", 3, 0); /* PDI */
-}
-
-/*
- * Rewrite the last cell of a segment ending before terminal column x from the
- * grid, dropping the controls the terminal stored in it, so a control written
- * next goes in that cell; at the last terminal column the terminal then waits
- * to wrap there. A wide character is rewritten whole.
- */
-static void
-tty_bidi_close_last(struct tty *tty, struct screen *s, u_int px, u_int py,
-    u_int nx, u_int x, u_int y, const struct tty_style_ctx *style_ctx)
-{
-	struct tty_style_ctx	 sc;
-	struct grid_cell	 gc;
-	u_int			 w = 1;
-
-	grid_view_get_cell(s->grid, px + nx - 1, py, &gc);
-	if ((gc.flags & GRID_FLAG_PADDING) && nx > 1)
-		w = 2;
-	if (style_ctx != NULL)
-		memcpy(&sc, style_ctx, sizeof sc);
-	else {
-		memset(&sc, 0, sizeof sc);
-		sc.defaults = &grid_default_cell;
-		sc.hyperlinks = s->hyperlinks;
-	}
-	sc.bidi &= ~TTY_STYLE_BIDI_ISOLATE;
-	tty_draw_line(tty, s, px + nx - w, py, w, x - w, y, &sc);
-}
-
-/*
- * Write n PDIs into the last cell of row y, which needs the terminal to be
- * waiting to wrap at the end of that row. Without automargin it never is, so
- * the region is left unclosed.
- */
-static void
-tty_bidi_close_end(struct tty *tty, struct screen *s, u_int px, u_int py,
-    u_int nx, u_int y, u_int n, int bits,
-    const struct tty_style_ctx *style_ctx)
-{
-	if (tty->term->flags & TERM_NOAM) {
-		log_debug("%s: region not closed", __func__);
-		return;
-	}
-	if ((tty->cx != tty->sx || tty->cy != y) && s != NULL)
-		tty_bidi_close_last(tty, s, px, py, nx, tty->sx, y,
-		    style_ctx);
-	if (tty->cx != tty->sx || tty->cy != y) {
-		log_debug("%s: region not closed", __func__);
-		return;
-	}
-	tty_bidi_pdi(tty, bits, n);
-}
-
-/*
- * Close the isolates of a segment tmux wraps in an isolate, drawn from cells px
- * to px + nx - 1 of line py of s and ending before terminal column x on row y.
- * The isolates its own text leaves open are closed in the segment's last cell
- * together with tmux's own, so every cell is inside them and a write right of
- * the segment's last control changes nothing left of it; a blank segment at
- * column 0 has no initiator, so gets no PDI of tmux's. If rewrite is set, the
- * last cell holds the PDIs of an earlier close, so it is rewritten first.
- * Other segments drop their open initiators instead, so need nothing.
- */
-void
-tty_bidi_close(struct tty *tty, struct screen *s, u_int px, u_int py,
-    u_int nx, u_int x, u_int y, int bits, int rewrite,
-    const struct tty_style_ctx *style_ctx)
-{
-	struct grid_cell	gc;
-	struct tty_bidi_scan	sc;
-	u_int			n = 0;
-	int			lead = (x == nx);
-
-	if (~bits & TTY_STYLE_BIDI_ISOLATE)
-		return;
-	if (s != NULL) {
-		/* The first cell's own controls count only if drawn. */
-		if (lead) {
-			grid_view_get_cell(s->grid, px, py, &gc);
-			lead = tty_bidi_keep_lead(bits, &gc, 0);
-		}
-		tty_bidi_balance(tty, s, px, py, nx, lead, bits, &sc);
-		n = sc.open;
-		if (x == nx && sc.last == 0)
-			bits &= ~TTY_STYLE_BIDI_ISOLATE;
-	}
-	if (bits & TTY_STYLE_BIDI_ISOLATE)
-		n++;
-	if (n == 0)
-		return;
-
-	if (x == tty->sx) {
-		tty_bidi_close_end(tty, s, px, py, nx, y, n, bits, style_ctx);
-		return;
-	}
-	if (rewrite && s != NULL)
-		tty_bidi_close_last(tty, s, px, py, nx, x, y, style_ctx);
-	tty_cursor(tty, x, y);
-	tty_bidi_pdi(tty, bits, n);
-}
+#endif
 
 void
 tty_raw(struct tty *tty, const char *s)
@@ -1833,7 +1281,9 @@ tty_redraw_region(struct tty *tty, const struct tty_ctx *ctx)
 	 * If region is large, schedule a redraw. In most cases this is likely
 	 * to be followed by some more scrolling.
 	 */
-	if (tty_large_region(tty, ctx) || ctx->flags & TTY_CTX_PANE_OBSCURED) {
+	if (tty_large_region(tty, ctx) ||
+	    (ctx->flags & TTY_CTX_PANE_OBSCURED) ||
+	    tty_bidi_redraw(tty, ctx, 0, 0)) {
 		log_debug("%s: %s large region redraw", __func__, c->name);
 		ctx->redraw_cb(ctx, ctx->orupper, ctx->orlower - ctx->orupper + 1);
 		return;
@@ -1967,10 +1417,6 @@ tty_clear_pane_line(struct tty *tty, const struct tty_ctx *ctx, u_int py,
 
 	log_debug("%s: %s, %u at %u,%u", __func__, c->name, nx, px, py);
 
-	if (tty_bidi_shared(tty, ctx) || tty_bidi_controls(tty, ctx, py)) {
-		tty_draw_pane(tty, ctx, py);
-		return;
-	}
 	if (tty_clamp_line(tty, ctx, px, py, nx, &l, &x, &rx, &ry))
 		tty_clear_line(tty, &ctx->defaults, ry, x, rx, bg, 0);
 }
@@ -2121,52 +1567,8 @@ tty_clear_pane_area(struct tty *tty, const struct tty_ctx *ctx, u_int py,
 {
 	u_int	i, j, x, y, rx, ry;
 
-	if (tty_bidi_shared(tty, ctx)) {
-		for (j = py; j < py + ny; j++)
-			tty_draw_pane(tty, ctx, j);
-		return;
-	}
 	if (tty_clamp_area(tty, ctx, px, py, nx, ny, &i, &j, &x, &y, &rx, &ry))
 		tty_clear_area(tty, ctx, y, ry, x, rx, bg);
-}
-
-/*
- * Rewrite the isolate controls for a pane line after cells px to px + nx - 1
- * were written: close the line if the write reached its end, or if reclose is
- * set (the line holds controls of its own, whose count the write may change).
- */
-static void
-tty_bidi_line(struct tty *tty, const struct tty_ctx *ctx, u_int py, u_int px,
-    u_int nx, int reclose)
-{
-	int	bits = ctx->style_ctx.bidi;
-	u_int	i, x, rx, ry;
-
-	if (~bits & TTY_STYLE_BIDI_ISOLATE)
-		return;
-	if (!tty_clamp_line(tty, ctx, 0, py, ctx->sx, &i, &x, &rx, &ry))
-		return;
-
-	if (px < i + rx && px + nx >= i + rx)
-		tty_bidi_close(tty, ctx->s, i, py, rx, x + rx, ry, bits, 0,
-		    &ctx->style_ctx);
-	else if (reclose)
-		tty_bidi_close(tty, ctx->s, i, py, rx, x + rx, ry, bits, 1,
-		    &ctx->style_ctx);
-}
-
-/*
- * Write the initiator of a pane line before its first cell when that is at
- * column 0 of the terminal (x,y).
- */
-static void
-tty_bidi_lead(struct tty *tty, const struct tty_ctx *ctx, u_int x, u_int y)
-{
-	int	bits = ctx->style_ctx.bidi;
-
-	if (~bits & TTY_STYLE_BIDI_ISOLATE || x != 0)
-		return;
-	tty_bidi_isolate(tty, bits, 0, y);
 }
 
 /* Redraw a line of a screen at py. */
@@ -2181,103 +1583,41 @@ tty_draw_pane(struct tty *tty, const struct tty_ctx *ctx, u_int py)
 	if (~ctx->flags & TTY_CTX_WINDOW_BIGGER) {
 		tty_draw_line(tty, s, 0, py, nx, ctx->xoff, ctx->yoff + py,
 		    &ctx->style_ctx);
-		tty_bidi_line(tty, ctx, py, 0, nx, 0);
 		return;
 	}
-	if (tty_clamp_line(tty, ctx, 0, py, nx, &i, &x, &rx, &ry)) {
+	if (tty_clamp_line(tty, ctx, 0, py, nx, &i, &x, &rx, &ry))
 		tty_draw_line(tty, s, i, py, rx, x, ry, &ctx->style_ctx);
-		tty_bidi_line(tty, ctx, py, 0, nx, 0);
-	}
 }
 
 /*
- * Should a write to cells px to px + nx - 1 of pane line py redraw the line
- * instead? Yes if the line holds isolate controls of its own and tmux does not
- * wrap it in an isolate: an initiator is dropped depending on the PDIs after
- * it. In a line tmux wraps in an isolate, a PDI is dropped depending only on
- * the cells before it and no initiator is, so only if a control is in or right
- * of the write; otherwise set reclose, the closing PDIs in the last cell are
- * rewritten after the write. In a pane tmux wraps in an isolate that starts at
- * terminal column 0, also if the write is at column 0, where the initiator
- * goes before the first cell, or if the line has no non-blank cell outside the
- * write: it had no isolate, or should have none now.
+ * A pane laid out for this client does not match the screen column for column,
+ * so changed lines are redrawn (as damage, through the scene) instead of
+ * written. Returns 1 if the pane is laid out; ny 0 only checks.
  */
 static int
-tty_bidi_redraw(struct tty *tty, const struct tty_ctx *ctx, u_int py,
-    u_int px, u_int nx, int *reclose)
+tty_bidi_redraw(struct tty *tty, const struct tty_ctx *ctx, u_int py, u_int ny)
 {
-	struct tty_bidi_scan	 sc;
-	int			 bits = ctx->style_ctx.bidi;
-	u_int			 i, x, rx, ry;
-
-	*reclose = 0;
-	if ((bits & (TTY_STYLE_BIDI_ISOLATE|TTY_STYLE_BIDI_BALANCE)) == 0)
+	if (ctx->style_ctx.bidi == 0 ||
+	    ctx->redraw_cb == NULL ||
+	    !tty_has_bidi(tty))
 		return (0);
-	if (!tty_clamp_line(tty, ctx, 0, py, ctx->sx, &i, &x, &rx, &ry))
-		return (0);
-
-	tty_bidi_balance(tty, ctx->s, i, py, rx, x == 0, bits, &sc);
-	if (sc.controls != 0) {
-		if ((~bits & TTY_STYLE_BIDI_ISOLATE) || px < i + sc.lastctl)
-			return (1);
-		*reclose = 1;
-	}
-	if ((~bits & TTY_STYLE_BIDI_ISOLATE) || x != 0)
-		return (0);
-	if (px <= i)
-		return (1);
-	if (px >= i + rx)
-		return (0);
-	return (sc.first >= px - i && sc.last <= px + nx - i);
-}
-
-/* Does the visible part of pane line py hold isolate controls of its own? */
-static int
-tty_bidi_controls(struct tty *tty, const struct tty_ctx *ctx, u_int py)
-{
-	struct tty_bidi_scan	sc;
-	u_int			i, x, rx, ry;
-
-	if ((ctx->style_ctx.bidi &
-	    (TTY_STYLE_BIDI_ISOLATE|TTY_STYLE_BIDI_BALANCE)) == 0)
-		return (0);
-	if (!tty_clamp_line(tty, ctx, 0, py, ctx->sx, &i, &x, &rx, &ry))
-		return (0);
-	tty_bidi_balance(tty, ctx->s, i, py, rx, x == 0,
-	    ctx->style_ctx.bidi, &sc);
-	return (sc.controls != 0);
-}
-
-/*
- * Redraw a pane line for a collected run of cells. The line now shows the
- * screen as it is at the end of the flush, so the rest of the flush's runs for
- * this line are already drawn.
- */
-static void
-tty_bidi_draw_line(struct tty *tty, const struct tty_ctx *ctx)
-{
-	tty_draw_pane(tty, ctx, ctx->ocy);
-	tty->bidi_flush = ctx->flush;
+	if (ny != 0)
+		ctx->redraw_cb(ctx, py, ny);
+	return (1);
 }
 
 void
 tty_cmd_redrawline(struct tty *tty, const struct tty_ctx *ctx)
 {
 	u_int			 i, x, rx, ry;
-	int			 reclose;
 
-	if (tty_bidi_drawn(tty, ctx))
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
 		return;
-	if (tty_bidi_redraw(tty, ctx, ctx->ocy, ctx->ocx, ctx->n, &reclose)) {
-		tty_bidi_draw_line(tty, ctx);
-		return;
-	}
+
 	if (tty_clamp_line(tty, ctx, ctx->ocx, ctx->ocy, ctx->n,
-	    &i, &x, &rx, &ry)) {
+	    &i, &x, &rx, &ry))
 		tty_draw_line(tty, ctx->s, ctx->ocx + i, ctx->ocy, rx, x, ry,
 		    &ctx->style_ctx);
-		tty_bidi_line(tty, ctx, ctx->ocy, ctx->ocx, ctx->n, reclose);
-	}
 }
 
 /* Check if character needs to be mapped for codeset. */
@@ -2383,15 +1723,6 @@ tty_write(void (*cmdfn)(struct tty *, const struct tty_ctx *),
 				break;
 			if (state == 0)
 				continue;
-			if (ctx->flush != c->tty.bidi_flush)
-				c->tty.bidi_flush = 0;
-			if ((ctx->flags & TTY_CTX_BIDI_REDRAW) &&
-			    cmdfn != tty_cmd_rawstring &&
-			    cmdfn != tty_cmd_setselection &&
-			    cmdfn != tty_cmd_syncstart) {
-				ctx->redraw_cb(ctx, 0, ctx->sy);
-				continue;
-			}
 			cmdfn(&c->tty, ctx);
 		}
 	}
@@ -2400,16 +1731,13 @@ tty_write(void (*cmdfn)(struct tty *, const struct tty_ctx *),
 void
 tty_cmd_insertcharacter(struct tty *tty, const struct tty_ctx *ctx)
 {
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
 	    !tty_full_width(tty, ctx) ||
 	    tty_fake_bce(tty, &ctx->defaults, ctx->bg) ||
 	    (!tty_term_has(tty->term, TTYC_ICH) &&
 	    !tty_term_has(tty->term, TTYC_ICH1))) {
-		tty_draw_pane(tty, ctx, ctx->ocy);
-		return;
-	}
-
-	if (tty_bidi_controls(tty, ctx, ctx->ocy)) {
 		tty_draw_pane(tty, ctx, ctx->ocy);
 		return;
 	}
@@ -2424,16 +1752,13 @@ tty_cmd_insertcharacter(struct tty *tty, const struct tty_ctx *ctx)
 void
 tty_cmd_deletecharacter(struct tty *tty, const struct tty_ctx *ctx)
 {
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
 	    !tty_full_width(tty, ctx) ||
 	    tty_fake_bce(tty, &ctx->defaults, ctx->bg) ||
 	    (!tty_term_has(tty->term, TTYC_DCH) &&
 	    !tty_term_has(tty->term, TTYC_DCH1))) {
-		tty_draw_pane(tty, ctx, ctx->ocy);
-		return;
-	}
-
-	if (tty_bidi_controls(tty, ctx, ctx->ocy)) {
 		tty_draw_pane(tty, ctx, ctx->ocy);
 		return;
 	}
@@ -2448,9 +1773,8 @@ tty_cmd_deletecharacter(struct tty *tty, const struct tty_ctx *ctx)
 void
 tty_cmd_clearcharacter(struct tty *tty, const struct tty_ctx *ctx)
 {
-	if (tty_bidi_drawn(tty, ctx))
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
 		return;
-
 	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
 
 	tty_clear_pane_line(tty, ctx, ctx->ocy, ctx->ocx, ctx->n, ctx->bg);
@@ -2460,6 +1784,7 @@ void
 tty_cmd_insertline(struct tty *tty, const struct tty_ctx *ctx)
 {
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
+	    tty_bidi_redraw(tty, ctx, 0, 0) ||
 	    !tty_full_width(tty, ctx) ||
 	    tty_fake_bce(tty, &ctx->defaults, ctx->bg) ||
 	    !tty_term_has(tty->term, TTYC_CSR) ||
@@ -2484,6 +1809,7 @@ void
 tty_cmd_deleteline(struct tty *tty, const struct tty_ctx *ctx)
 {
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
+	    tty_bidi_redraw(tty, ctx, 0, 0) ||
 	    !tty_full_width(tty, ctx) ||
 	    tty_fake_bce(tty, &ctx->defaults, ctx->bg) ||
 	    !tty_term_has(tty->term, TTYC_CSR) ||
@@ -2507,6 +1833,8 @@ tty_cmd_deleteline(struct tty *tty, const struct tty_ctx *ctx)
 void
 tty_cmd_clearline(struct tty *tty, const struct tty_ctx *ctx)
 {
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
 	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
 
 	tty_clear_pane_line(tty, ctx, ctx->ocy, 0, ctx->sx, ctx->bg);
@@ -2517,6 +1845,8 @@ tty_cmd_clearendofline(struct tty *tty, const struct tty_ctx *ctx)
 {
 	u_int	nx = ctx->sx - ctx->ocx;
 
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
 	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
 
 	tty_clear_pane_line(tty, ctx, ctx->ocy, ctx->ocx, nx, ctx->bg);
@@ -2525,6 +1855,8 @@ tty_cmd_clearendofline(struct tty *tty, const struct tty_ctx *ctx)
 void
 tty_cmd_clearstartofline(struct tty *tty, const struct tty_ctx *ctx)
 {
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
 	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
 
 	tty_clear_pane_line(tty, ctx, ctx->ocy, 0, ctx->ocx + 1, ctx->bg);
@@ -2537,8 +1869,8 @@ tty_cmd_reverseindex(struct tty *tty, const struct tty_ctx *ctx)
 		return;
 
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
+	    tty_bidi_redraw(tty, ctx, 0, 0) ||
 	    (!tty_full_width(tty, ctx) && !tty_use_margin(tty)) ||
-	    tty_bidi_shared(tty, ctx) ||
 	    tty_fake_bce(tty, &ctx->defaults, 8) ||
 	    !tty_term_has(tty->term, TTYC_CSR) ||
 	    (!tty_term_has(tty->term, TTYC_RI) &&
@@ -2574,8 +1906,8 @@ tty_cmd_linefeed(struct tty *tty, const struct tty_ctx *ctx)
 		return;
 
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
+	    tty_bidi_redraw(tty, ctx, 0, 0) ||
 	    (!tty_full_width(tty, ctx) && !tty_use_margin(tty)) ||
-	    tty_bidi_shared(tty, ctx) ||
 	    tty_fake_bce(tty, &ctx->defaults, 8) ||
 	    !tty_term_has(tty->term, TTYC_CSR) ||
 	    ctx->sx == 1 ||
@@ -2619,8 +1951,8 @@ tty_cmd_scrollup(struct tty *tty, const struct tty_ctx *ctx)
 	u_int			 i;
 
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
+	    tty_bidi_redraw(tty, ctx, 0, 0) ||
 	    (!tty_full_width(tty, ctx) && !tty_use_margin(tty)) ||
-	    tty_bidi_shared(tty, ctx) ||
 	    tty_fake_bce(tty, &ctx->defaults, 8) ||
 	    !tty_term_has(tty->term, TTYC_CSR) ||
 	    ctx->sx == 1 ||
@@ -2662,8 +1994,8 @@ tty_cmd_scrolldown(struct tty *tty, const struct tty_ctx *ctx)
 	u_int		 i;
 
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
+	    tty_bidi_redraw(tty, ctx, 0, 0) ||
 	    (!tty_full_width(tty, ctx) && !tty_use_margin(tty)) ||
-	    tty_bidi_shared(tty, ctx) ||
 	    tty_fake_bce(tty, &ctx->defaults, 8) ||
 	    !tty_term_has(tty->term, TTYC_CSR) ||
 	    (!tty_term_has(tty->term, TTYC_RI) &&
@@ -2699,6 +2031,8 @@ tty_cmd_clearendofscreen(struct tty *tty, const struct tty_ctx *ctx)
 {
 	u_int	px, py, nx, ny;
 
+	if (tty_bidi_redraw(tty, ctx, 0, ctx->sy))
+		return;
 	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
 
 	tty_region_pane(tty, ctx, 0, ctx->sy - 1);
@@ -2723,6 +2057,8 @@ tty_cmd_clearstartofscreen(struct tty *tty, const struct tty_ctx *ctx)
 {
 	u_int	px, py, nx, ny;
 
+	if (tty_bidi_redraw(tty, ctx, 0, ctx->sy))
+		return;
 	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
 
 	tty_region_pane(tty, ctx, 0, ctx->sy - 1);
@@ -2747,6 +2083,8 @@ tty_cmd_clearscreen(struct tty *tty, const struct tty_ctx *ctx)
 {
 	u_int	px, py, nx, ny;
 
+	if (tty_bidi_redraw(tty, ctx, 0, ctx->sy))
+		return;
 	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
 
 	tty_region_pane(tty, ctx, 0, ctx->sy - 1);
@@ -2765,6 +2103,8 @@ tty_cmd_alignmenttest(struct tty *tty, const struct tty_ctx *ctx)
 {
 	u_int		 i, j;
 
+	if (tty_bidi_redraw(tty, ctx, 0, ctx->sy))
+		return;
 	if (ctx->flags & TTY_CTX_WINDOW_BIGGER) {
 		ctx->redraw_cb(ctx, 0, ctx->sy);
 		return;
@@ -2777,38 +2117,18 @@ tty_cmd_alignmenttest(struct tty *tty, const struct tty_ctx *ctx)
 
 	for (j = 0; j < ctx->sy; j++) {
 		tty_cursor_pane(tty, ctx, 0, j);
-		tty_bidi_lead(tty, ctx, ctx->xoff - ctx->wox,
-		    ctx->yoff + j - ctx->woy);
 		for (i = 0; i < ctx->sx; i++)
 			tty_putc(tty, 'E');
-		tty_bidi_line(tty, ctx, j, 0, ctx->sx, 0);
 	}
 }
 
 void
 tty_cmd_cell(struct tty *tty, const struct tty_ctx *ctx)
 {
-	struct grid_cell	gc;
-	u_int			x;
-	int			reclose = 0;
-
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
 	if (!tty_is_visible(tty, ctx, ctx->ocx, ctx->ocy, 1, 1))
 		return;
-
-	/*
-	 * On a region row, draw the line from the grid if the cell holds
-	 * isolate controls: a combined cell too long for the grid may hold
-	 * controls the grid does not.
-	 */
-	x = ctx->xoff + ctx->ocx - ctx->wox;
-	if (((ctx->style_ctx.bidi &
-	    (TTY_STYLE_BIDI_ISOLATE|TTY_STYLE_BIDI_BALANCE)) &&
-	    tty_bidi_has_control(&ctx->cell->data)) ||
-	    tty_bidi_redraw(tty, ctx, ctx->ocy, ctx->ocx,
-	    ctx->cell->data.width, &reclose)) {
-		tty_draw_pane(tty, ctx, ctx->ocy);
-		return;
-	}
 
 	if (ctx->xoff + ctx->ocx - ctx->wox > tty->sx - 1 &&
 	    ctx->ocy == ctx->orlower &&
@@ -2818,24 +2138,12 @@ tty_cmd_cell(struct tty *tty, const struct tty_ctx *ctx)
 	tty_margin_off(tty);
 	if (ctx->flags & TTY_CTX_CELL_INVALIDATE)
 		tty->cx = tty->cy = UINT_MAX;
+	tty_cursor_pane_unless_wrap(tty, ctx, ctx->ocx, ctx->ocy);
 
-	/*
-	 * Kept controls must be written at column 0 of this row, not while the
-	 * terminal waits to wrap from the row above.
-	 */
-	memcpy(&gc, ctx->cell, sizeof gc);
-	if (!tty_bidi_keep_lead(ctx->style_ctx.bidi, &gc, x))
-		tty_bidi_unlead(&gc);
-	if (tty_bidi_lead_size(&gc) != 0)
-		tty_cursor_pane(tty, ctx, ctx->ocx, ctx->ocy);
-	else
-		tty_cursor_pane_unless_wrap(tty, ctx, ctx->ocx, ctx->ocy);
-	tty_cell(tty, &gc, &ctx->style_ctx);
+	tty_cell(tty, ctx->cell, &ctx->style_ctx);
 
 	if (ctx->flags & TTY_CTX_CELL_INVALIDATE)
 		tty->cx = tty->cy = UINT_MAX;
-	tty_bidi_line(tty, ctx, ctx->ocy, ctx->ocx, ctx->cell->data.width,
-	    reclose);
 }
 
 void
@@ -2843,10 +2151,10 @@ tty_cmd_cells(struct tty *tty, const struct tty_ctx *ctx)
 {
 	const char		*cp = ctx->data.data;
 	size_t			 n = ctx->data.size;
-	int			 reclose;
 
-	if (!tty_is_visible(tty, ctx, ctx->ocx, ctx->ocy, n, 1) ||
-	    tty_bidi_drawn(tty, ctx))
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
+	if (!tty_is_visible(tty, ctx, ctx->ocx, ctx->ocy, n, 1))
 		return;
 
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) &&
@@ -2865,16 +2173,10 @@ tty_cmd_cells(struct tty *tty, const struct tty_ctx *ctx)
 		return;
 	}
 
-	if (tty_bidi_redraw(tty, ctx, ctx->ocy, ctx->ocx, n, &reclose)) {
-		tty_bidi_draw_line(tty, ctx);
-		return;
-	}
-
 	tty_margin_off(tty);
 	tty_cursor_pane_unless_wrap(tty, ctx, ctx->ocx, ctx->ocy);
 	tty_attributes(tty, ctx->cell, &ctx->style_ctx);
 	tty_putn(tty, cp, n, n);
-	tty_bidi_line(tty, ctx, ctx->ocy, ctx->ocx, n, reclose);
 }
 
 void
@@ -3097,7 +2399,6 @@ tty_cursor_pane_unless_wrap(struct tty *tty, const struct tty_ctx *ctx,
     u_int cx, u_int cy)
 {
 	if ((~ctx->flags & TTY_CTX_WRAPPED) ||
-	    (ctx->style_ctx.bidi & TTY_STYLE_BIDI_ISOLATE) ||
 	    !tty_full_width(tty, ctx) ||
 	    (tty->term->flags & TERM_NOAM) ||
 	    ctx->xoff + cx != 0 ||
@@ -3389,7 +2690,6 @@ tty_attributes(struct tty *tty, const struct grid_cell *gc,
 	if (style_ctx == NULL)
 		style_ctx = &tty_default_style_ctx;
 	palette = style_ctx->palette;
-	tty_bidi_mode(tty, style_ctx->bidi);
 
 	/* Copy cell and update default colours. */
 	memcpy(&gc2, gc, sizeof gc2);

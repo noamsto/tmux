@@ -468,6 +468,7 @@ enum {
 	/* Terminal replies, handled in tty-keys.c and never fired. */
 	KEYC_REPORT_CLIPBOARD,
 	KEYC_REPORT_SYNC,
+	KEYC_REPORT_BIDI,
 	KEYC_REPORT_KITTY_GRAPHICS,
 	KEYC_REPORT_DA,
 	KEYC_REPORT_DA2,
@@ -503,7 +504,6 @@ enum tty_code_code {
 	TTYC_BCE,
 	TTYC_BEL,
 	TTYC_BIDI,
-	TTYC_BIDIREG,
 	TTYC_BLINK,
 	TTYC_BOLD,
 	TTYC_CIVIS,
@@ -530,9 +530,7 @@ enum tty_code_code {
 	TTYC_DIM,
 	TTYC_DL,
 	TTYC_DL1,
-	TTYC_DSBIDA,
 	TTYC_DSBIDI,
-	TTYC_DSBIDR,
 	TTYC_DSBP,
 	TTYC_DSEKS,
 	TTYC_DSESC,
@@ -544,9 +542,7 @@ enum tty_code_code {
 	TTYC_EL,
 	TTYC_EL1,
 	TTYC_ENACS,
-	TTYC_ENBIDA,
 	TTYC_ENBIDI,
-	TTYC_ENBIDR,
 	TTYC_ENBP,
 	TTYC_ENEKS,
 	TTYC_ENESC,
@@ -1198,9 +1194,6 @@ struct screen {
 	int				 saved_flags;
 	int				 saved_bidi;
 
-	struct utf8_data		 lead;
-	u_int				 lead_cy;
-
 	bitstr_t			*tabs;
 	struct screen_sel		*sel;
 
@@ -1848,6 +1841,8 @@ struct mouse_event {
 
 	u_int		sgr_type;
 	u_int		sgr_b;
+
+	int		bidi;
 };
 
 /* Key delivery state. */
@@ -1917,21 +1912,12 @@ struct tty_style_ctx {
 	u_int			 dim;
 	struct hyperlinks	*hyperlinks;
 	int			 bidi;
-#define TTY_STYLE_BIDI_AUTO 0x1
-#define TTY_STYLE_BIDI_RTL 0x2
-#define TTY_STYLE_BIDI_ISOLATE 0x4
-#define TTY_STYLE_BIDI_BALANCE 0x8
-#define TTY_STYLE_BIDI_OUTER 0x10
 };
 
-/* Isolate controls and non-blank cells of part of a line, as drawn. */
-struct tty_bidi_scan {
-	u_int	controls;	/* isolate controls written */
-	u_int	open;		/* initiators no PDI closes */
-	u_int	first;		/* first non-blank cell, or the width */
-	u_int	last;		/* cell after the last non-blank one, or 0 */
-	u_int	lastctl;	/* after the last control's character, or 0 */
-};
+/* Bidi layout of a pane screen, from window_pane_bidi. */
+#define BIDI_LAYOUT 0x1
+#define BIDI_RTL 0x2
+#define BIDI_AUTO 0x4
 
 /* Maximum reported terminal size. */
 #define CLIENT_MAX_TERM_SIZE 10000
@@ -1970,9 +1956,7 @@ struct tty {
 	u_int		 rleft;
 	u_int		 rright;
 
-	u_int		 bidi_flush;
-	u_char		*bidi_rows;
-	u_int		 bidi_nrows;
+	int		 bidi_reply;
 
 	struct event	 event_in;
 	struct evbuffer	*in;
@@ -2011,17 +1995,15 @@ struct tty {
 #define TTY_GRACE 0x100000
 #define TTY_NOBACKOFF 0x200000
 #define TTY_HAVEPROGRAMSTATUS 0x400000
-#define TTY_BIDI 0x800000
-#define TTY_BIDIAUTO 0x1000000
-#define TTY_BIDIRTL 0x2000000
-#define TTY_BIDIBDSM 0x4000000
+#define TTY_HAVEBIDI 0x800000
 #define TTY_ALL_REQUEST_FLAGS \
 	(TTY_HAVEDA| \
 	 TTY_HAVEDA2| \
 	 TTY_HAVEXDA| \
 	 TTY_HAVESYNC| \
 	 TTY_HAVEKITTYGRAPHICS| \
-	 TTY_HAVEPROGRAMSTATUS)
+	 TTY_HAVEPROGRAMSTATUS| \
+	 TTY_HAVEBIDI)
 	int		 flags;
 
 	struct tty_term	*term;
@@ -2075,7 +2057,6 @@ struct tty_ctx {
 #define TTY_CTX_SYNC 0x8
 #define TTY_CTX_CELL_INVALIDATE 0x20
 #define TTY_CTX_PANE_OBSCURED 0x40
-#define TTY_CTX_BIDI_REDRAW 0x80
 
 	union {
 		u_int			 n;
@@ -2099,9 +2080,6 @@ struct tty_ctx {
 	 */
 	u_int			 ocx;
 	u_int			 ocy;
-
-	/* The collected line flush this is part of, or 0. */
-	u_int			 flush;
 
 	u_int			 orupper;
 	u_int			 orlower;
@@ -3149,11 +3127,15 @@ void	environ_push(struct environ *);
 void printflike(2, 3) environ_log(struct environ *, const char *, ...);
 struct environ *environ_for_session(struct session *, int);
 
+/* bidi.c */
+int	 window_pane_bidi(struct window_pane *, struct screen *);
+struct grid *bidi_get_line(struct screen *, u_int, int);
+u_int	 bidi_to_visual(struct screen *, u_int, int, u_int);
+u_int	 bidi_to_logical(struct screen *, u_int, int, u_int);
+
 /* tty-draw.c */
 void	tty_draw_line(struct tty *, struct screen *, u_int, u_int, u_int,
 	    u_int, u_int, const struct tty_style_ctx *);
-void	tty_draw_line_bidi_scan(struct tty *, struct screen *, u_int, u_int,
-	    u_int, u_int, int, struct tty_bidi_scan *);
 
 /* tty.c */
 void	tty_create_log(void);
@@ -3212,22 +3194,6 @@ void	tty_close(struct tty *);
 void	tty_free(struct tty *);
 void	tty_update_features(struct tty *);
 int	tty_has_bidi(struct tty *);
-int	tty_pane_bidi(struct window_pane *);
-int	tty_segment_bidi(struct window_pane *);
-int	tty_bidi_owner(struct tty *, struct window_pane *);
-int	tty_bidi_rows_changed(struct tty *, struct window *);
-int	tty_bidi_outer_row(struct tty *, u_int);
-void	tty_set_bidi(struct tty *, struct window *);
-void	tty_set_bidi_ctx(struct tty *, struct tty_ctx *);
-void	tty_bidi_isolate(struct tty *, int, u_int, u_int);
-u_int	tty_bidi_lead_size(const struct grid_cell *);
-int	tty_bidi_agree(const struct grid_cell *);
-int	tty_bidi_keep_lead(int, const struct grid_cell *, u_int);
-void	tty_bidi_unlead(struct grid_cell *);
-void	tty_bidi_balance(struct tty *, struct screen *, u_int, u_int, u_int,
-	    int, int, struct tty_bidi_scan *);
-void	tty_bidi_close(struct tty *, struct screen *, u_int, u_int, u_int,
-	    u_int, u_int, int, int, const struct tty_style_ctx *);
 void	tty_set_selection(struct tty *, const char *, const char *, size_t);
 void	tty_write(void (*)(struct tty *, const struct tty_ctx *),
 	    struct tty_ctx *);

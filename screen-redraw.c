@@ -285,7 +285,6 @@ struct redraw_draw_ctx {
 #define REDRAW_ISOLATES 0x1
 #define REDRAW_DEFAULT_SET 0x2
 #define REDRAW_STATUS_TOP 0x4
-#define REDRAW_BIDI 0x8
 };
 
 /* Make redraw flags into a string. */
@@ -1398,170 +1397,6 @@ redraw_update_scenes(void)
 	}
 }
 
-/* Set the bidi flags in the draw context from the terminal state. */
-static void
-redraw_set_bidi_flags(struct redraw_draw_ctx *dctx)
-{
-	struct client	*c = dctx->scene->c;
-	struct tty	*tty = &c->tty;
-
-	dctx->flags &= ~(REDRAW_BIDI|REDRAW_ISOLATES);
-	if (tty->flags & TTY_BIDI)
-		dctx->flags |= REDRAW_BIDI;
-	else if (tty->term != NULL && (c->flags & CLIENT_UTF8) &&
-	    tty_term_has(tty->term, TTYC_BIDI))
-		dctx->flags |= REDRAW_ISOLATES;
-}
-
-/*
- * Get the bidi style flags for a span on terminal row y. On an outer row a
- * bidi pane and its overlay scrollbar take the outer bidi mode and anything
- * over it is isolated.
- */
-static int
-redraw_bidi_get(struct redraw_draw_ctx *dctx, struct redraw_span *span,
-    u_int y)
-{
-	struct tty		*tty = &dctx->scene->c->tty;
-	struct window_pane	*wp;
-
-	if (~dctx->flags & REDRAW_BIDI)
-		return (0);
-
-	switch (span->data.type) {
-	case REDRAW_SPAN_PANE:
-		wp = span->data.p.wp;
-		if ((wp->base.mode & MODE_BIDI) && tty_bidi_outer_row(tty, y))
-			return (tty_pane_bidi(wp)|TTY_STYLE_BIDI_OUTER);
-		return (tty_segment_bidi(wp));
-	case REDRAW_SPAN_MENU:
-	case REDRAW_SPAN_STATUS:
-		if (tty_bidi_outer_row(tty, y)) {
-			return (TTY_STYLE_BIDI_ISOLATE|TTY_STYLE_BIDI_BALANCE|
-			    TTY_STYLE_BIDI_OUTER);
-		}
-		return (TTY_STYLE_BIDI_BALANCE);
-	case REDRAW_SPAN_SCROLLBAR:
-		if (tty_bidi_outer_row(tty, y)) {
-			wp = span->data.sb.wp;
-			return (tty_pane_bidi(wp)|TTY_STYLE_BIDI_OUTER);
-		}
-		return (0);
-	default:
-		return (0);
-	}
-}
-
-/* Get a style for a screen with no style of its own, NULL without bidi. */
-static struct tty_style_ctx *
-redraw_bidi_style(struct tty_style_ctx *style_ctx, struct screen *s, int bidi)
-{
-	if (bidi == 0)
-		return (NULL);
-	memset(style_ctx, 0, sizeof *style_ctx);
-	style_ctx->defaults = &grid_default_cell;
-	style_ctx->hyperlinks = s->hyperlinks;
-	style_ctx->bidi = bidi;
-	return (style_ctx);
-}
-
-/* Get the scene line for a terminal line. */
-static struct redraw_line *
-redraw_get_line(struct redraw_draw_ctx *dctx, u_int y)
-{
-	struct redraw_scene	*scene = dctx->scene;
-
-	if (dctx->flags & REDRAW_STATUS_TOP) {
-		if (y < dctx->status_lines)
-			return (NULL);
-		y -= dctx->status_lines;
-	}
-	if (y >= scene->sy)
-		return (NULL);
-	return (&scene->lines[y]);
-}
-
-/* Find the span starting at x in a scene line. */
-static struct redraw_span *
-redraw_find_span(struct redraw_line *line, u_int x)
-{
-	struct redraw_span	*span;
-	u_int			 type;
-
-	for (type = 0; type < REDRAW_SPAN_TYPES; type++) {
-		TAILQ_FOREACH(span, &line->spans[type], entry) {
-			if (span->x == x)
-				return (span);
-		}
-	}
-	return (NULL);
-}
-
-/*
- * Write the isolate controls tmux adds for a span that was just drawn: if it is
- * isolated (a bidi pane, or a span over an outer row), the PDIs closing its
- * isolates, then the initiator of the span to its right. Other spans had their
- * own isolates balanced as they were drawn. A pane span drawn from a prompt
- * screen instead of its own passes that screen.
- */
-static void
-redraw_bidi_span(struct redraw_draw_ctx *dctx, struct redraw_span *span,
-    u_int y, struct screen *prompt)
-{
-	struct redraw_scene	*scene = dctx->scene;
-	struct client		*c = scene->c;
-	struct tty		*tty = &c->tty;
-	struct redraw_line	*line;
-	struct redraw_span	*next;
-	struct window_pane	*wp;
-	struct screen		*s;
-	struct grid_cell	 defaults;
-	struct tty_style_ctx	 style_ctx = { 0 };
-	u_int			 x0, x1, px = 0, py = 0, n = span->width;
-	int			 bits, next_bits;
-
-	x0 = dctx->side_left + span->x;
-	x1 = x0 + span->width;
-	bits = redraw_bidi_get(dctx, span, y);
-
-	if (bits & TTY_STYLE_BIDI_ISOLATE) {
-		style_ctx.defaults = &grid_default_cell;
-		if (prompt != NULL) {
-			s = prompt;
-			px = span->data.p.px;
-		} else if (span->data.type == REDRAW_SPAN_MENU) {
-			s = menu_screen(span->data.m.md);
-			px = span->data.m.px;
-			py = span->data.m.py;
-		} else if (span->data.type == REDRAW_SPAN_STATUS) {
-			s = &span->data.st.wp->status_screen;
-			style_ctx.dim = span->data.st.wp->status_dim;
-			px = span->data.st.offset;
-		} else {
-			wp = span->data.p.wp;
-			s = wp->screen;
-			px = span->data.p.px;
-			py = span->data.p.py;
-			tty_default_colours(&defaults, wp, &style_ctx.dim);
-			style_ctx.defaults = &defaults;
-			style_ctx.palette = &wp->palette;
-		}
-		style_ctx.hyperlinks = s->hyperlinks;
-		style_ctx.bidi = bits;
-		tty_bidi_close(tty, s, px, py, n, x0 + n, y, bits, 0,
-		    &style_ctx);
-	}
-	if (x1 >= tty->sx || (line = redraw_get_line(dctx, y)) == NULL)
-		return;
-
-	next = redraw_find_span(line, span->x + span->width);
-	if (next == NULL)
-		return;
-	next_bits = redraw_bidi_get(dctx, next, y);
-	if (next_bits & TTY_STYLE_BIDI_ISOLATE)
-		tty_bidi_isolate(tty, next_bits, x1, y);
-}
-
 /* Draw a pane span. */
 static void
 redraw_draw_pane_span(struct redraw_draw_ctx *dctx,
@@ -1580,7 +1415,7 @@ redraw_draw_pane_span(struct redraw_draw_ctx *dctx,
 	style_ctx.defaults = &defaults;
 	style_ctx.palette = &wp->palette;
 	style_ctx.hyperlinks = s->hyperlinks;
-	style_ctx.bidi = redraw_bidi_get(dctx, span, y);
+	style_ctx.bidi = window_pane_bidi(wp, s);
 
 	px = span->data.p.px + (x - dctx->side_left - span->x);
 	py = span->data.p.py;
@@ -1740,8 +1575,8 @@ redraw_draw_border_span(struct redraw_draw_ctx *dctx,
 		tty_puts(tty, REDRAW_START_ISOLATE);
 }
 
-/* Draw a pane status span. Returns 1 if any cell was written. */
-static int
+/* Draw a pane status span. */
+static void
 redraw_draw_status_span(struct redraw_draw_ctx *dctx,
     struct redraw_span *span, u_int x, u_int y, u_int n)
 {
@@ -1756,19 +1591,17 @@ redraw_draw_status_span(struct redraw_draw_ctx *dctx,
 	style_ctx.defaults = &grid_default_cell;
 	style_ctx.dim = wp->status_dim;
 	style_ctx.hyperlinks = s->hyperlinks;
-	style_ctx.bidi = redraw_bidi_get(dctx, span, y);
 
 	px = span->data.st.offset + (x - dctx->side_left - span->x);
-	if (px >= sx)
-		return (0);
-	if (n > sx - px)
-		n = sx - px;
-	tty_draw_line(tty, s, px, 0, n, x, y, &style_ctx);
-	return (1);
+	if (px < sx) {
+		if (n > sx - px)
+			n = sx - px;
+		tty_draw_line(tty, s, px, 0, n, x, y, &style_ctx);
+	}
 }
 
-/* Draw a scrollbar span. Returns 1 if any cell was written. */
-static int
+/* Draw a scrollbar span. */
+static void
 redraw_draw_scrollbar_span(struct redraw_draw_ctx *dctx,
     struct redraw_span *span, u_int x, u_int y, u_int n)
 {
@@ -1778,7 +1611,6 @@ redraw_draw_scrollbar_span(struct redraw_draw_ctx *dctx,
 	struct tty		*tty = &scene->c->tty;
 	struct style		*sb_style = &wp->scrollbar_style;
 	struct grid_cell	 gc, slgc, pad_gc, *gcp;
-	struct tty_style_ctx	 style_ctx, *sc;
 	double			 pct_view;
 	u_int			 total_height, slider_h, slider_y;
 	u_int			 sb_h = span->data.sb.height;
@@ -1789,18 +1621,18 @@ redraw_draw_scrollbar_span(struct redraw_draw_ctx *dctx,
 	if (window_pane_mode(wp) == WINDOW_PANE_NO_MODE) {
 		total_height = screen_size_y(s) + screen_hsize(s);
 		if (total_height == 0)
-			return (0);
+			return;
 		pct_view = (double)sb_h / total_height;
 		slider_h = (double)sb_h * pct_view;
 		slider_y = sb_h - slider_h;
 	} else {
 		if (TAILQ_FIRST(&wp->modes) == NULL)
-			return (0);
+			return;
 		if (window_copy_get_current_offset(wp, &cm_y, &cm_size) == 0)
-			return (0);
+			return;
 		total_height = cm_size + sb_h;
 		if (total_height == 0)
-			return (0);
+			return;
 		pct_view = (double)sb_h / total_height;
 		slider_h = (double)sb_h * pct_view;
 		slider_y = (sb_h + 1) * ((double)cm_y / total_height);
@@ -1823,18 +1655,17 @@ redraw_draw_scrollbar_span(struct redraw_draw_ctx *dctx,
 	sb_w = sb_style->width;
 	sb_pad = sb_style->pad;
 	off = x - dctx->side_left - span->x;
-	sc = redraw_bidi_style(&style_ctx, s, redraw_bidi_get(dctx, span, y));
 
 	tty_cursor(tty, x, y);
 	for (i = 0; i < n; i++) {
 		if (span->data.sb.flags & REDRAW_SCROLLBAR_LEFT) {
 			if (off + i >= sb_w && off + i < sb_w + sb_pad) {
-				tty_cell(tty, &pad_gc, sc);
+				tty_cell(tty, &pad_gc, NULL);
 				continue;
 			}
 		} else {
 			if (off + i < sb_pad) {
-				tty_cell(tty, &pad_gc, sc);
+				tty_cell(tty, &pad_gc, NULL);
 				continue;
 			}
 		}
@@ -1843,9 +1674,8 @@ redraw_draw_scrollbar_span(struct redraw_draw_ctx *dctx,
 			gcp = &slgc;
 		else
 			gcp = &gc;
-		tty_cell(tty, gcp, sc);
+		tty_cell(tty, gcp, NULL);
 	}
-	return (1);
 }
 
 /* Draw a menu span. */
@@ -1856,15 +1686,13 @@ redraw_draw_menu_span(struct redraw_draw_ctx *dctx,
 	struct redraw_scene	*scene = dctx->scene;
 	struct tty		*tty = &scene->c->tty;
 	struct screen		*s = menu_screen(span->data.m.md);
-	struct tty_style_ctx	 style_ctx, *sc;
 	u_int			 px;
 
 #ifdef ENABLE_IMAGES
 	image_redraw_start(tty, x, y, n, 1);
 #endif
 	px = span->data.m.px + (x - dctx->side_left - span->x);
-	sc = redraw_bidi_style(&style_ctx, s, redraw_bidi_get(dctx, span, y));
-	tty_draw_line(tty, s, px, span->data.m.py, n, x, y, sc);
+	tty_draw_line(tty, s, px, span->data.m.py, n, x, y, NULL);
 }
 
 /* Draw a span. */
@@ -1876,7 +1704,6 @@ redraw_draw_span(struct redraw_draw_ctx *dctx, struct redraw_span *span,
 	enum redraw_span_type	 type = data->type;
 	u_int			 x = dctx->side_left + span->x;
 	u_int			 width = span->width;
-	int			 written = 1;
 
 	if (type == REDRAW_SPAN_STATUS && ~data->st.wp->flags & PANE_NEWSTATUS)
 		return;
@@ -1900,19 +1727,14 @@ redraw_draw_span(struct redraw_draw_ctx *dctx, struct redraw_span *span,
 		redraw_draw_border_span(dctx, span, x, y, width);
 		break;
 	case REDRAW_SPAN_STATUS:
-		written = redraw_draw_status_span(dctx, span, x, y, width);
+		redraw_draw_status_span(dctx, span, x, y, width);
 		break;
 	case REDRAW_SPAN_SCROLLBAR:
-		written = redraw_draw_scrollbar_span(dctx, span, x, y,
-		    width);
+		redraw_draw_scrollbar_span(dctx, span, x, y, width);
 		break;
 	case REDRAW_SPAN_MENU:
 		redraw_draw_menu_span(dctx, span, x, y, width);
 		break;
-	}
-
-	if (written && phase == REDRAW_TEXT && (dctx->flags & REDRAW_BIDI)) {
-		redraw_bidi_span(dctx, span, y, NULL);
 	}
 }
 
@@ -2132,6 +1954,7 @@ redraw_set_draw_context(struct redraw_draw_ctx *dctx,
 	struct session	*s = c->session;
 	struct options	*oo = s->options;
 	struct window	*w = s->curw->window;
+	struct tty	*tty = &c->tty;
 	u_int		 lines;
 
 	memset(dctx, 0, sizeof *dctx);
@@ -2150,7 +1973,8 @@ redraw_set_draw_context(struct redraw_draw_ctx *dctx,
 	if (status_side_at_column(c) == 0)
 		dctx->side_left = status_side_size(c);
 
-	redraw_set_bidi_flags(dctx);
+	if ((c->flags & CLIENT_UTF8) && tty_term_has(tty->term, TTYC_BIDI))
+		dctx->flags |= REDRAW_ISOLATES;
 }
 
 /* Build a pane prompt. */
@@ -2179,12 +2003,9 @@ redraw_draw_pane_prompt(struct redraw_draw_ctx *dctx, struct window_pane *wp)
 	struct client		*c = scene->c;
 	struct tty		*tty = &c->tty;
 	struct screen		 screen;
-	struct redraw_spans	*spans;
-	struct redraw_span	*span;
-	struct tty_style_ctx	 style_ctx, *sc;
 	int			 ox = scene->ox, oy = scene->oy;
 	int			 sx = scene->sx, sy = scene->sy;
-	int			 line, cy, px, offset, width, wy, bidi = 0;
+	int			 line, cy, px, offset, width, wy;
 	u_int			 side_left = dctx->side_left;
 
 	if (wp->prompt == NULL || wp->sx == 0 || wp->sy == 0)
@@ -2218,50 +2039,9 @@ redraw_draw_pane_prompt(struct redraw_draw_ctx *dctx, struct window_pane *wp)
 #ifdef ENABLE_IMAGES
 	image_redraw_start(tty, side_left + px, cy, width, 1);
 #endif
-	spans = &scene->lines[line].spans[REDRAW_SPAN_PANE];
-	TAILQ_FOREACH(span, spans, entry) {
-		if (span->data.p.wp == wp) {
-			bidi = redraw_bidi_get(dctx, span, cy);
-			break;
-		}
-	}
-
 	redraw_make_pane_prompt(wp, &screen);
-	sc = redraw_bidi_style(&style_ctx, &screen, bidi);
-	tty_draw_line(tty, &screen, offset, 0, width, side_left + px, cy, sc);
-
-	if (dctx->flags & REDRAW_BIDI) {
-		TAILQ_FOREACH(span, spans, entry) {
-			if (span->data.p.wp == wp)
-				redraw_bidi_span(dctx, span, cy, &screen);
-		}
-	}
+	tty_draw_line(tty, &screen, offset, 0, width, side_left + px, cy, NULL);
 	screen_free(&screen);
-}
-
-/*
- * Write the initiator of the span right of a side status line that was just
- * drawn at column 0, into the side status's last cell. The side status's own
- * isolates were balanced as it was drawn.
- */
-static void
-redraw_bidi_side_status(struct redraw_draw_ctx *dctx, u_int y)
-{
-	struct redraw_scene	*scene = dctx->scene;
-	struct client		*c = scene->c;
-	struct tty		*tty = &c->tty;
-	struct redraw_line	*line;
-	struct redraw_span	*span;
-	u_int			 width = status_side_size(c);
-	int			 bits;
-
-	if ((line = redraw_get_line(dctx, y)) == NULL)
-		return;
-	if ((span = redraw_find_span(line, 0)) == NULL)
-		return;
-	bits = redraw_bidi_get(dctx, span, y);
-	if (bits & TTY_STYLE_BIDI_ISOLATE)
-		tty_bidi_isolate(tty, bits, width, y);
 }
 
 /* Draw scene to client. */
@@ -2278,8 +2058,7 @@ redraw_draw(struct client *c, struct window_pane *wp, int flags)
 	u_int			 width, i, y, lines, side_width;
 	int			 side_x;
 	struct redraw_span	*first;
-	struct tty_style_ctx	 style_ctx, *sc;
-	int			 redraw, bidi;
+	int			 redraw;
 
 	if (c->flags & CLIENT_SUSPENDED)
 		return;
@@ -2367,10 +2146,6 @@ redraw_draw(struct client *c, struct window_pane *wp, int flags)
 		}
 	}
 	tty_sync_start(tty); /* end in server_client_reset_state */
-	if (REDRAW_IS_ALL(flags) && tty_has_bidi(tty)) {
-		tty_set_bidi(tty, scene->w);
-		redraw_set_bidi_flags(&dctx);
-	}
 #ifdef ENABLE_IMAGES
 	if (wp == NULL && (flags & REDRAW_PANE)) {
 		y = 0;
@@ -2408,17 +2183,9 @@ redraw_draw(struct client *c, struct window_pane *wp, int flags)
 				y = dctx.status_lines;
 			else
 				y = 0;
-			if (dctx.flags & REDRAW_BIDI)
-				bidi = TTY_STYLE_BIDI_BALANCE;
-			else
-				bidi = 0;
-			sc = redraw_bidi_style(&style_ctx,
-			    &c->side_status.screen, bidi);
 			for (i = 0; i < status_side_rows(c); i++) {
 				tty_draw_line(tty, &c->side_status.screen, 0, i,
-				    side_width, side_x, y + i, sc);
-				if (side_x == 0 && (dctx.flags & REDRAW_BIDI))
-					redraw_bidi_side_status(&dctx, y + i);
+				    side_width, side_x, y + i, NULL);
 			}
 		}
 	}
@@ -2545,7 +2312,6 @@ redraw_damage_draw_pane_prompt(struct redraw_draw_ctx *dctx,
 	struct window_pane	*wp = span->data.p.wp;
 	struct tty		*tty = &scene->c->tty;
 	struct screen		 screen;
-	struct tty_style_ctx	 style_ctx, *sc;
 	u_int			 px = span->data.p.px, width, prompt_y;
 	u_int			 x = dctx->side_left + span->x;
 
@@ -2565,11 +2331,7 @@ redraw_damage_draw_pane_prompt(struct redraw_draw_ctx *dctx,
 #ifdef ENABLE_IMAGES
 		image_redraw_start(tty, x, y, width, 1);
 #endif
-		sc = redraw_bidi_style(&style_ctx, &screen,
-		    redraw_bidi_get(dctx, span, y));
-		tty_draw_line(tty, &screen, px, 0, width, x, y, sc);
-		if (dctx->flags & REDRAW_BIDI)
-			redraw_bidi_span(dctx, span, y, &screen);
+		tty_draw_line(tty, &screen, px, 0, width, x, y, NULL);
 	}
 	screen_free(&screen);
 }
@@ -2693,18 +2455,6 @@ redraw_client_damage(struct client *c)
 
 	if (TAILQ_EMPTY(&w->damage))
 		return;
-
-	/*
-	 * Floating panes move without a full redraw, but the outer bidi rows
-	 * can only change in one. This is called after the redraw flags are
-	 * handled and they are cleared after it, so redraw here.
-	 */
-	if ((tty->flags & TTY_BIDI) &&
-	    window_has_floating_panes(w) &&
-	    tty_bidi_rows_changed(tty, w)) {
-		redraw_draw(c, NULL, REDRAW_ALL);
-		return;
-	}
 	redraw_status_generation++;
 
 	scene = redraw_get_scene(c);

@@ -1380,6 +1380,7 @@ have_event:
 	m->w = -1;
 	m->wp = -1;
 	m->ignore = ignore;
+	m->bidi = tty_has_bidi(&c->tty);
 
 	if (server_client_check_mouse_status(c, m, type, x, y,
 	    &loc, &side) != 0) {
@@ -2605,9 +2606,9 @@ server_client_reset_state(struct client *c)
 	struct screen		*s = NULL, prompt_screen;
 	struct options		*oo = c->session->options;
 	int			 mode = 0, cursor, flags, pending = 0;
-	int			 pointer = 0;
+	int			 pointer = 0, bidi;
 	u_int			 cx = 0, cy = 0, ox, oy, sx, sy, prompt = 0;
-	u_int			 sb_w;
+	u_int			 sb_w, px;
 	struct visible_ranges	*r;
 
 	if (c->flags & (CLIENT_CONTROL|CLIENT_SUSPENDED))
@@ -2671,14 +2672,20 @@ server_client_reset_state(struct client *c)
 			    s->scroll_lines != 0)
 				pending = 1;
 
+			/* On a laid out line the cursor goes where its cell is. */
+			px = s->cx;
+			bidi = window_pane_bidi(wp, s);
+			if (bidi != 0 && tty_has_bidi(tty))
+				px = bidi_to_visual(s, s->cy, bidi, s->cx);
+
 			tty_window_offset(tty, &ox, &oy, &sx, &sy);
-			if (wp->xoff + (int)s->cx >= (int)ox &&
-			    wp->xoff + (int)s->cx <= (int)ox + (int)sx &&
+			if (wp->xoff + (int)px >= (int)ox &&
+			    wp->xoff + (int)px <= (int)ox + (int)sx &&
 			    wp->yoff + (int)s->cy >= (int)oy &&
 			    wp->yoff + (int)s->cy <= (int)oy + (int)sy) {
 				cursor = 1;
 
-				cx = wp->xoff + (int)s->cx - (int)ox;
+				cx = wp->xoff + (int)px - (int)ox;
 				cy = wp->yoff + (int)s->cy - (int)oy;
 
 				r = window_visible_ranges(wp, cx, cy, 1, NULL);
@@ -2691,10 +2698,10 @@ server_client_reset_state(struct client *c)
 						sb_w = wp->sx;
 					if (sb_w != 0 &&
 					    w->sb_pos == PANE_SCROLLBARS_LEFT) {
-						if (s->cx < sb_w)
+						if (px < sb_w)
 							cursor = 0;
 					} else if (sb_w != 0 &&
-					    s->cx >= wp->sx - sb_w)
+					    px >= wp->sx - sb_w)
 						cursor = 0;
 				}
 

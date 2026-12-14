@@ -609,6 +609,32 @@ if test "x$enable_images" = xyes; then
 fi
 AM_CONDITIONAL(ENABLE_IMAGES, [test "x$enable_images" = xyes])
 
+# Look for FriBidi, used to lay out bidi panes.
+fribidi_version=off
+AC_ARG_ENABLE(
+	bidi,
+	AS_HELP_STRING(--disable-bidi, do not lay out bidi text with FriBidi)
+)
+if test "x$enable_bidi" != xno; then
+	PKG_CHECK_MODULES(
+		LIBFRIBIDI,
+		fribidi,
+		[
+			AM_CPPFLAGS="$LIBFRIBIDI_CFLAGS $AM_CPPFLAGS"
+			CPPFLAGS="$AM_CPPFLAGS $SAVED_CPPFLAGS"
+			LIBS="$LIBFRIBIDI_LIBS $LIBS"
+			AC_DEFINE(HAVE_FRIBIDI)
+			fribidi_version=`$PKG_CONFIG --modversion fribidi 2>/dev/null`
+			test "x$fribidi_version" = x && fribidi_version=on
+		],
+		[
+			if test "x$enable_bidi" = xyes; then
+				AC_MSG_ERROR("FriBidi not found")
+			fi
+		]
+	)
+fi
+
 # Check for b64_ntop. If we have b64_ntop, we assume b64_pton as well.
 AC_MSG_CHECKING(for b64_ntop)
 AC_LINK_IFELSE([AC_LANG_PROGRAM(
@@ -1232,6 +1258,7 @@ if test "x$enable_debug" = xyes; then
 else
 	AC_MSG_NOTICE([debug: off])
 fi
+AC_MSG_NOTICE([fribidi: $fribidi_version])
 AC_MSG_NOTICE([jemalloc: $jemalloc_version])
 AC_MSG_NOTICE([libevent: $libevent_version])
 AC_MSG_NOTICE([libpng: $libpng_version])

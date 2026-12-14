@@ -98,6 +98,7 @@ dist_tmux_SOURCES = \
 	alerts.c \
 	arguments.c \
 	attributes.c \
+	bidi.c \
 	cfg.c \
 	client.c \
 	cmd-attach-session.c \

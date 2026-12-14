@@ -1,10 +1,11 @@
 #!/bin/sh
 
-# Test that a pane in BDSM (SM 8) keeps a directional isolate control (U+2066
-# .. U+2069) printed at column 0, and drops it again when the text moves to
-# another row or the screen scrolls. The control is kept unless a VS16 widens
-# the cell it already leads. Without BDSM the control is dropped as upstream
-# does.
+# Test that a directional isolate control (U+2066 .. U+2069) printed at
+# column 0 is dropped, with BDSM (SM 8) on or off, as upstream tmux does and as
+# kitty does (kitty/screen.c:3789-3792, kitty_tests/bidi.py
+# test_leading_isolates_dropped): a zero width character joins the cell left
+# of the cursor, and column 0 has none (decision 3). A control printed after
+# the first character joins that cell.
 
 PATH=/bin:/usr/bin
 TERM=screen
@@ -52,34 +53,29 @@ check() {
 	fi
 }
 
-check 1 "\033[8h${PDI}abc" 1 "${PDI}abc"
+# Decision 3: these kept the control at column 0 before; it is dropped now.
+check 1 "\033[8h${PDI}abc" 1 "abc"
 check 2 "${PDI}abc" 1 "abc"
 check 3 "\033[8h${LRI}\r\nx" 1,2 "\nx"
 check 4 "\033[8h\033[5;1H${PDI}\r\nx" 5 "x"
-
-# A wide first cell, a narrow one of any kind and a line drawing cell keep the
-# control (the terminal writes a line drawing cell without it). A VS16 that
-# widens the cell the control already leads drops it.
-check 5 "\033[8h${PDI}漢abc" 1 "${PDI}漢abc"
+check 5 "\033[8h${PDI}漢abc" 1 "漢abc"
 check 6 "\033[8h${LRI}${SUN}${VS16}abc" 1 "${SUN}${VS16}abc"
-check 13 "\033[8h${PDI}☝abc" 1 "${PDI}☝abc"
-check 14 "\033[8h\033(0${LRI}lqk\033(B" 1 "${LRI}lqk"
+check 13 "\033[8h${PDI}☝abc" 1 "☝abc"
+check 14 "\033[8h\033(0${LRI}lqk\033(B" 1 "lqk"
+check 15 "\033[8h${LRI}${LRI}${LRI}${LRI}${LRI}${LRI}${LRI}${LRI}${LRI}a" 1 "a"
 
-# At most 8 controls lead a row.
-check 15 "\033[8h${LRI}${LRI}${LRI}${LRI}${LRI}${LRI}${LRI}${LRI}${LRI}a" 1 \
-    "${LRI}${LRI}${LRI}${LRI}${LRI}${LRI}${LRI}${LRI}a"
+# After the first character the control joins its cell.
+check 16 "\033[8hx${LRI}a${PDI}" 1 "x${LRI}a${PDI}"
+check 17 "x${LRI}a" 1 "x${LRI}a"
 
-# The control is not kept once an insert or delete line, a change of mode or an
-# insert or delete character at column 0 touches the row before the next
-# character: it must not survive onto text it no longer leads.
+# Column 0 controls followed by operations that touch the row: still dropped.
 check 7 "\033[8h${LRI}\033[La" 1 "a"
 check 8 "\033[8h${LRI}\033[Mb" 1 "b"
 check 9 "\033[8hx\r${LRI}\033[@c" 1 "cx"
 check 10 "\033[8h${LRI}\033[8la" 1 "a"
 check 12 "\033[8h${LRI}\033[Pc" 1 "c"
 
-# A row the cursor reached by wrapping continues the row above, where the
-# control cannot lead it, so it is not kept.
+# A row the cursor reached by wrapping: dropped too.
 check 11 "\033[8h${A40}b\r${LRI}c" 2 "c"
 
 $TMUX kill-server 2>/dev/null
