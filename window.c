@@ -1,4 +1,4 @@
-/* $OpenBSD: window.c,v 1.392 2026/11/16 20:28:53 nicm Exp $ */
+/* $OpenBSD: window.c,v 1.403 2026/12/11 20:42:52 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -558,11 +558,11 @@ window_pane_remove_ref(struct window_pane *wp, const char *from)
 }
 
 void
-window_set_name(struct window *w, const char *new_name, int untrusted)
+window_set_name(struct window *w, const char *new_name, int flags)
 {
 	char	*last, *name;
 
-	name = clean_name(new_name, untrusted);
+	name = clean_name(new_name, flags|CLEAN_NOSLASH);
 	if (name != NULL) {
 		last = xstrdup(w->name);
 		free(w->name);
@@ -1663,7 +1663,7 @@ window_pane_destroy(struct window_pane *wp)
 	window_pane_clear_prompt(wp);
 
 	window_pane_free_modes(wp);
-	screen_write_sync_clear_dirty(wp);
+	screen_write_clear_pending(wp);
 
 	if (wp->event != NULL) {
 		bufferevent_free(wp->event);
@@ -1690,6 +1690,8 @@ window_pane_destroy(struct window_pane *wp)
 		event_del(&wp->resize_timer);
 	if (event_initialized(&wp->sync_timer))
 		event_del(&wp->sync_timer);
+	if (event_initialized(&wp->write_timer))
+		event_del(&wp->write_timer);
 	if (event_initialized(&wp->sb_auto_timer))
 		event_del(&wp->sb_auto_timer);
 	window_pane_clear_resizes(wp, NULL);
@@ -1797,6 +1799,7 @@ window_pane_resize(struct window_pane *wp, u_int sx, u_int sy)
 	if (sx == wp->sx && sy == wp->sy)
 		return;
 
+	screen_write_flush_batch(wp);
 	screen_write_stop_sync(wp);
 
 	r = xmalloc(sizeof *r);
@@ -1875,7 +1878,10 @@ window_pane_set_mode(struct window_pane *wp, struct window_pane *swp,
 	wp->screen = wme->screen;
 
 	wp->flags |= (PANE_REDRAW|PANE_REDRAWSCROLLBAR|PANE_CHANGED);
+	if (mode == &window_copy_mode)
+		mode->resize(wme, wp->sx, wp->sy);
 	layout_fix_panes(w, NULL);
+	w->flags |= WINDOW_UPDATEPOINTER;
 
 	server_redraw_window_borders(wp->window);
 	server_status_window(wp->window);
@@ -1919,6 +1925,7 @@ window_pane_reset_mode(struct window_pane *wp)
 
 	wp->flags |= (PANE_REDRAW|PANE_REDRAWSCROLLBAR|PANE_CHANGED);
 	layout_fix_panes(w, NULL);
+	w->flags |= WINDOW_UPDATEPOINTER;
 
 	server_redraw_window_borders(wp->window);
 	server_status_window(wp->window);
@@ -2008,21 +2015,32 @@ window_pane_set_prompt(struct window_pane *wp, struct client *c,
 	window_fire_pane_prompt("pane-prompt-opened", wp, type);
 }
 
+/* Replace program status. */
+void
+window_pane_set_program_status(struct window_pane *wp, char *state, char *name,
+    char *message)
+{
+	free(wp->program_state);
+	free(wp->program_name);
+	free(wp->program_message);
+	wp->program_state = state;
+	wp->program_name = name;
+	wp->program_message = message;
+	if (~wp->flags & PANE_DESTROYED)
+		server_client_program_status_changed(wp);
+}
+
 /* Clear program status. */
 void
 window_pane_clear_program_status(struct window_pane *wp, int all)
 {
-	if (!all && wp->program_state != NULL) {
-		if (strcmp(wp->program_state, "done") == 0 ||
-		    strcmp(wp->program_state, "error") == 0)
-			return;
-	}
-	free(wp->program_state);
-	free(wp->program_name);
-	free(wp->program_message);
-	wp->program_state = NULL;
-	wp->program_name = NULL;
-	wp->program_message = NULL;
+	const char	*ps = wp->program_state;
+
+	if (ps == NULL)
+		return;
+	if (!all && (strcmp(ps, "done") == 0 || strcmp(ps, "error") == 0))
+		return;
+	window_pane_set_program_status(wp, NULL, NULL, NULL);
 }
 
 /* Close a pane prompt. */
@@ -2072,6 +2090,7 @@ enum prompt_key_result
 window_pane_prompt_key(struct window_pane *wp, struct client *c, key_code key,
     struct mouse_event *m)
 {
+	struct options			*oo = c->session->options;
 	struct prompt			*prompt = wp->prompt;
 	struct window_pane_prompt	*wpp = wp->prompt_data;
 	enum prompt_key_result		 result;
@@ -2091,7 +2110,7 @@ window_pane_prompt_key(struct window_pane *wp, struct client *c, key_code key,
 		    cmd_mouse_at(wp, m, &x, &y, 0) != 0)
 			result = PROMPT_KEY_NOT_HANDLED;
 		else {
-			if (c != NULL && status_at_line(c) == 0)
+			if (options_get_number(oo, "status-position") == 0)
 				py = 0;
 			else
 				py = wp->sy - 1;
@@ -2220,6 +2239,28 @@ window_pane_is_visible(struct window_pane *wp)
 	if (~wp->window->flags & WINDOW_ZOOMED)
 		return (1);
 	return (wp->layout_cell != NULL);
+}
+
+int
+window_pane_update_visible(struct window_pane *wp)
+{
+	int	visible = (wp->visible_scenes != 0);
+
+	if (wp->flags & PANE_DESTROYED)
+		return (0);
+	if (visible && (~wp->flags & PANE_VISIBLE)) {
+		log_debug("%s: %%%u visible", __func__, wp->id);
+		wp->flags |= PANE_VISIBLE;
+		events_fire_pane("pane-visible", wp);
+		return (1);
+	}
+	if (!visible && (wp->flags & PANE_VISIBLE)) {
+		log_debug("%s: %%%u invisible", __func__, wp->id);
+		wp->flags &= ~PANE_VISIBLE;
+		events_fire_pane("pane-invisible", wp);
+		return (1);
+	}
+	return (0);
 }
 
 int
@@ -2640,17 +2681,17 @@ window_pane_input_callback(struct client *c, __unused const char *path,
 	size_t				 len = EVBUFFER_LENGTH(buffer);
 
 	wp = window_pane_find_by_id(cdata->wp);
-	if (cdata->file != NULL && (wp == NULL || c->flags & CLIENT_DEAD)) {
-		if (wp == NULL) {
-			c->retval = 1;
-			c->flags |= CLIENT_EXIT;
-		}
-		file_cancel(cdata->file);
-	} else if (cdata->file == NULL || closed || error != 0) {
+	if (cdata->file != NULL && wp == NULL) {
+		c->retval = 1;
+		c->flags |= CLIENT_EXIT;
+	}
+	if (cdata->file == NULL || closed || error != 0) {
 		cmdq_continue(cdata->item);
 		server_client_unref(c);
 		free(cdata);
-	} else
+	} else if (wp == NULL)
+		file_cancel(cdata->file);
+	else
 		input_parse_buffer(wp, buf, len);
 	evbuffer_drain(buffer, len);
 }
@@ -2666,7 +2707,7 @@ window_pane_start_input(struct window_pane *wp, struct cmdq_item *item,
 		*cause = xstrdup("pane is not empty");
 		return (-1);
 	}
-	if (c->flags & (CLIENT_DEAD|CLIENT_EXITED))
+	if (c == NULL || (c->flags & (CLIENT_DEAD|CLIENT_EXITED)))
 		return (1);
 	if (c->session != NULL)
 		return (1);
@@ -2704,7 +2745,14 @@ window_pane_update_used_data(struct window_pane *wp,
 void
 window_pane_default_cursor(struct window_pane *wp)
 {
-	screen_set_default_cursor(wp->screen, wp->options);
+	struct window	*w = wp->window;
+	struct screen	*s = wp->screen;
+
+	if (window_pane_mode(wp) != WINDOW_PANE_COPY_MODE &&
+	    window_pane_mode(wp) != WINDOW_PANE_VIEW_MODE)
+		screen_set_default_cursor(s, wp->options);
+	else
+		screen_set_copy_cursor(s, w->options);
 }
 
 int

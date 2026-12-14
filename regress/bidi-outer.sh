@@ -55,6 +55,10 @@ while IFS= read -r l; do eval "$l"; done
 EOF
 PANE="sh $LOOP"
 BDSM_ON='printf "\033[8h\033[?2501h"'
+# Pane output is batched and drawn from the grid, so a pane that is to send
+# its terminal operations on uses the alternate screen with a synchronized
+# update seen, which turns batching off.
+NOBATCH='printf "\033[?1049h\033[?2026h\033[?2026l"'
 
 # setup [features]
 #   Start an inner session of one 80x5 window with the bidi terminal feature
@@ -265,7 +269,8 @@ expect_count detach-pane "\033[?2501l\033[8l" 1 "auto-direction and BDSM turned 
 
 # Main-horizontal: a full width bidi pane over two bidi panes side by side.
 # The top rows are outer rows, the bottom rows region rows, and BDSM is put in
-# the state of the row before each write.
+# the state of the row before each write. A write is drawn from the grid like a
+# line redraw, so the mode goes before the cursor move to the text.
 setup
 $TMUX2 splitw -v -l2 "$PANE" || exit 1
 $TMUX2 splitw -h -t %1 "$PANE" || exit 1
@@ -283,16 +288,16 @@ expect_balanced main-horizontal
 mark
 write %0 "printf 'x'"
 since
-expect main-horizontal-top "\033[8hx" "CSI 8 h before a write to the top pane"
+expect main-horizontal-top "\033[8h\033[1;4Hx" "CSI 8 h before a write to the top pane"
 expect_no_isolates main-horizontal-top
 mark
 write %1 "printf 'y'"
 since
-expect main-horizontal-bottom "\033[8ly" "CSI 8 l before a write to the bottom pane"
+expect main-horizontal-bottom "\033[8l\033[4Gy" "CSI 8 l before a write to the bottom pane"
 mark
 write %0 "printf 'z'"
 since
-expect main-horizontal-top-2 "\033[8hz" "CSI 8 h before the top pane's next write"
+expect main-horizontal-top-2 "\033[8h\033[1;5Hz" "CSI 8 h before the top pane's next write"
 expect_none main-horizontal-top-2 "\033[8l" "CSI 8 l"
 
 # A split changes the set of outer rows: the client turns the modes off,
@@ -540,14 +545,16 @@ expect acs "┌─│┐\017 tail" "the line drawing cells without the stray PDI
 expect_balanced acs
 
 # A full width plain pane under a bidi pane keeps its own balanced pair as it
-# scrolls, and the rows it scrolls are written with BDSM off.
+# scrolls, and the rows it scrolls are written with BDSM off. The pair is
+# written apart from the lines that scroll it away, or it is never drawn.
 setup
 $TMUX2 splitw -v -l2 "$PANE" || exit 1
 sleep 0.3
 write %0 "$BDSM_ON; printf 'top'"
 attach
 mark
-write %1 "printf 'a${RFSI}b${RPDI}c\\n1\\n2\\n3\\n'"
+write %1 "printf 'a${RFSI}b${RPDI}c\\n'"
+write %1 "printf '1\\n2\\n3\\n'"
 since
 expect plain-scroll "a${FSI}b${PDI}" "the plain pane's balanced pair as it is"
 expect plain-scroll "\033[4;5r" "the scroll in the region of the plain pane's rows"
@@ -557,7 +564,7 @@ expect_none plain-scroll "\033[8h" "CSI 8 h"
 # Terminal operations on outer rows are the terminal's own: no tmux isolate,
 # and no redraw of the row text.
 setup
-write %0 "$BDSM_ON; printf 'אבג1\\nשלום2\\nabc3\\ndef4\\nghi5'"
+write %0 "$NOBATCH; $BDSM_ON; printf 'אבג1\\nשלום2\\nabc3\\ndef4\\nghi5'"
 attach
 mark
 write %0 "printf '\\033[2;1H\\033[L'"
@@ -610,7 +617,7 @@ region_op() {
 setup
 $TMUX2 splitw -h "$PANE" || exit 1
 sleep 0.3
-write %0 "$BDSM_ON; printf 'אבג1\\nשלום2\\nabc3\\ndef4\\nghi5'"
+write %0 "$NOBATCH; $BDSM_ON; printf 'אבג1\\nשלום2\\nabc3\\ndef4\\nghi5'"
 attach
 region_op split-il '\033[2;1H\033[L' "\033[1L"
 region_op split-dl '\033[2;1H\033[M' "\033[1M"
