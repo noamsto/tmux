@@ -182,7 +182,7 @@ static void	input_osc_111(struct input_ctx *, const char *);
 static void	input_osc_112(struct input_ctx *, const char *);
 static void	input_osc_133(struct input_ctx *, const char *);
 static void	input_osc_7501(struct input_ctx *, const char *);
-static void	input_bidi_changed(struct window_pane *, int);
+static void	input_bidi_changed(struct window_pane *);
 
 /* Transition entry/exit handlers. */
 static void	input_clear(struct input_ctx *);
@@ -1071,17 +1071,16 @@ input_parse_pane(struct window_pane *wp)
 	window_pane_update_used_data(wp, &wp->offset, new_size);
 }
 
-/* Redraw bidi-capable clients showing a pane whose bidi modes changed. */
+/* Redraw bidi-capable clients showing a pane whose bidi layout changed. */
 static void
-input_bidi_changed(struct window_pane *wp, int old)
+input_bidi_changed(struct window_pane *wp)
 {
 	struct client	*c;
-	int		 new = wp->base.mode & BIDI_MODES;
 
 	if (!window_pane_is_visible(wp))
 		return;
-	log_debug("%s: %%%u bidi modes 0x%x -> 0x%x", __func__, wp->id, old,
-	    new);
+	log_debug("%s: %%%u bidi layout now 0x%x", __func__, wp->id,
+	    window_pane_bidi(wp, &wp->base));
 
 	TAILQ_FOREACH(c, &clients, entry) {
 		if (c->session == NULL || c->session->curw == NULL ||
@@ -1125,11 +1124,11 @@ input_parse_buffer(struct window_pane *wp, const u_char *buf, size_t len)
 	log_debug("%s: %%%u %s, %zu bytes: %.*s", __func__, wp->id,
 	    ictx->state->name, len, (int)len, buf);
 
-	old = wp->base.mode & BIDI_MODES;
+	old = window_pane_bidi(wp, &wp->base);
 	input_parse(ictx, buf, len);
 	screen_write_stop(sctx);
-	if ((wp->base.mode & BIDI_MODES) != old)
-		input_bidi_changed(wp, old);
+	if (window_pane_bidi(wp, &wp->base) != old)
+		input_bidi_changed(wp);
 }
 
 /* Parse given input for screen. */
