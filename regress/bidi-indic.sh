@@ -78,7 +78,10 @@ check_cursor wide-region '5,0'
 # Each character on its own: the control leads the first one only.
 grid separate
 start_pane separate-rli 10 3 "\033[8h$RLI${KSSA}x"
-check_capture separate-rli "$(printf '%b' "$RLI${KSSA}x")"
+check_raw_matches separate-rli \
+    "C 0,0 data=\\(1,9,$(printf '%b' "$RLI\340\244\225\340\245\215")\\)" \
+    "C 0,1 data=\\(1,3,$(printf '%b' '\340\244\267')\\)" \
+    'C 0,2 data=\(1,1,x\)'
 check_cursor separate-rli '3,0'
 
 stop_server $TMUX || exit 1
@@ -134,22 +137,23 @@ lacks() {
 }
 
 # count <string>
-#   The number of times string (printf format) occurs in the first row the
-#   client wrote, up to the first border.
+#   The number of times string (printf format) occurs in the first row of the
+#   pane as the client wrote it: from its last move to the top left corner (the
+#   refresh draws the borders first) up to the border after it.
 count() {
-	LC_ALL=C sed -n "1s/$BORDER.*//p" "$TMP" |
+	LC_ALL=C sed -n "1{s/^.*$ESC\[H//;s/$BORDER.*//p;}" "$TMP" |
 	    LC_ALL=C grep -aoF -- "$(printf '%b' "$1")" | wc -l
 }
 
 # balanced <case>
-#   The first row the client wrote has as many PDI as isolate initiators.
+#   The first row the client wrote has isolate initiators, and as many PDI.
 balanced() {
 	open=$(($(count "$RLI") + $(count "$LRI") + $(count "$FSI")))
 	close=$(count "$PDI")
-	[ "$open" -eq "$close" ] || {
+	if [ "$open" -eq 0 ] || [ "$open" -ne "$close" ]; then
 		echo "FAIL: $1: $open initiators and $close PDI in row 1"
 		exit_status=1
-	}
+	fi
 }
 
 # A pane that shares its rows: at column 0 the client writes the kept controls

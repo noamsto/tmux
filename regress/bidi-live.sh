@@ -2,8 +2,9 @@
 
 # Test what a bidi-capable client writes for pane output that arrives after it
 # attached: the paragraph direction a bidi pane sets (SCP, CSI 2 SP k and
-# CSI 0 SP k) goes to the terminal before the text, and a cell a VS16 widens
-# is rewritten in place, with the row's isolate region closed again after it.
+# CSI 0 SP k) goes to the terminal before the text is drawn in that direction,
+# and a cell a VS16 widens is rewritten in place, with the row's isolate region
+# closed again after it.
 #
 # An inner tmux client (with the bidi terminal feature) runs in a pane of an
 # outer tmux; the bytes it writes are captured from the outer pane (pipe-pane
@@ -119,23 +120,26 @@ expect_none() {
 }
 
 # A full width bidi pane: the client sets the right-to-left direction (SCP)
-# before the text written in it and the default direction before the text
-# written after it is reset. CSI 2 k (no space) is an erase, not SCP.
+# before it redraws the row in the pane's new modes (the text written with the
+# modes goes out once before them, inside the same synchronized update), and
+# the default direction before the text written after it is reset. CSI 2 k
+# (no space) is an erase, not SCP.
 setup
 attach
 mark
 write %0 "printf '\\033[8h\\033[2 kabc'"
 since
-expect_before scp-rtl "\033[2 k" "abc" "CSI 2 SP k before the text"
+expect_before scp-rtl "\033[2 k" "abc" "CSI 2 SP k before the redrawn text"
 mark
-write %0 "printf '\\033[0 kd'"
+write %0 "printf '\\033[0 kdq'"
 since
-expect_before scp-default "\033[0 k" "d" "CSI 0 SP k before the text"
+expect_before scp-default "\033[0 k" "dq" "CSI 0 SP k before the text"
 setup
 attach
 mark
 write %0 "printf '\\033[8h\\033[2kabc'"
 since
+expect_before scp-erase "\033[8h" "abc" "the text, redrawn with BDSM on"
 expect_none scp-erase "\033[2 k" "CSI 2 SP k for an erase"
 
 # A VS16 widens a cell already written in a full width bidi pane: the client
