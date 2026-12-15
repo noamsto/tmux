@@ -5328,27 +5328,14 @@ Supports 256 colours with the SGR escape sequences.
 Supports application escape key mode, where the Escape key sends a sequence
 that cannot be mistaken for the start of another key.
 .It bidi
-Supports per-pane bidirectional text.
-The terminal needs both the
-.Em \&Bidireg
-and
-.Em \&Enbidi
-capabilities.
+Supports the bidi mode (BDSM, mode 8) reset to explicit, where text is shown
+in the order it is written.
 .Nm
-writes the rows of a bidi pane that fills the terminal width alone, with no
-other pane on its rows, with the terminal's outer bidi mode on (BDSM).
-It writes every other row with bidi mode off, where the terminal lays out
-Unicode isolate regions, and wraps the row segments of bidi panes in closed
-isolates.
-.Nm
-clears the terminal when the set of rows written with outer bidi mode changes.
-The isolates that each pane, pane status line, side status line and menu
-writes itself are balanced within its row segment while a bidi pane is
-visible: a PDI with no initiator open is dropped, and an initiator left
-open is closed in a bidi pane and dropped elsewhere.
-This sets the
-.Em \&Bidireg
-capability.
+then lays out the bidirectional text of panes itself, as set by the
+.Ic bidi\-layout
+option.
+This is added if the terminal answers a mode query for mode 8 with set, reset
+or permanently reset.
 .It clipboard
 Allows setting the system clipboard.
 .It ccolour
@@ -7865,6 +7852,7 @@ The following variables are available, where appropriate:
 .It Li "pane_at_right" Ta "" Ta "1 if pane is at the right of window"
 .It Li "pane_at_top" Ta "" Ta "1 if pane is at the top of window"
 .It Li "pane_bg" Ta "" Ta "Pane background colour"
+.It Li "pane_bidi_layout" Ta "" Ta "1 if pane is laid out on terminals with bidi"
 .It Li "pane_bottom" Ta "" Ta "Bottom of pane"
 .It Li "pane_command_duration" Ta "" Ta "Current or most recent OSC 133 command duration in seconds"
 .It Li "pane_command_end_time" Ta "" Ta "Time most recent OSC 133 command ended"
@@ -9328,16 +9316,6 @@ the terminal supports default colours.
 Tell
 .Nm
 that the terminal supports the VTE bidirectional text extensions.
-.It Em \&Bidireg
-A flag that tells
-.Nm
-the terminal lays out Unicode isolate regions on rows written with its bidi
-mode off.
-Bidi handling also needs
-.Em \&Enbidi .
-It is set by the
-.Ic bidi
-feature.
 .It Em \&Cs , Cr
 Set the cursor colour.
 The first takes a single string argument and is used to set the colour;
@@ -9358,12 +9336,6 @@ Set, clear, disable or enable DECSLRM margins.
 These are set automatically if the terminal reports it is
 .Em VT420
 compatible.
-.It Em \&Dsbida , \&Enbida
-Disable and enable automatic detection of the paragraph direction.
-.It Em \&Dsbidi , \&Enbidi
-Disable and enable the terminal's implicit bidirectional mode.
-.It Em \&Dsbidr , \&Enbidr
-Set the paragraph direction to left-to-right and right-to-left.
 .It Em \&Dsbp , \&Enbp
 Disable and enable bracketed paste.
 These are set automatically if the
