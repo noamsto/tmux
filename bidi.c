@@ -169,7 +169,8 @@ bidi_layout_run(FriBidiChar *str, u_int *col, u_int n, FriBidiParType base,
 	fribidi_join_arabic(types, n, levels, props);
 	fribidi_shape(FRIBIDI_FLAG_SHAPE_MIRRORING|FRIBIDI_FLAG_SHAPE_ARAB_PRES,
 	    levels, n, props, str);
-	if (fribidi_reorder_line(0, types, n, 0, base, levels, NULL, map) == 0) {
+	if (fribidi_reorder_line(0, types, n, 0, base, levels, NULL,
+	    map) == 0) {
 		for (i = 0; i < n; i++)
 			map[i] = i;
 		goto place;
@@ -195,11 +196,7 @@ place:
 	free(map);
 }
 
-/*
- * Lay out line py of a screen. Box-drawing borders keep their columns and the
- * text between two borders (a table cell) is laid out on its own, so it stays
- * between them.
- */
+/* Lay out line py of a screen. */
 static void
 bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
 {
@@ -266,16 +263,15 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
 			base = FRIBIDI_PAR_WLTR;
 	}
 
-	/*
-	 * Each border stays at its column; the runs between borders are laid
-	 * out left to right in visual order.
-	 */
+	/* Borders stay at their columns; each run between them is laid out. */
 	v = 0;
 	for (a = 0, i = 0; i <= n; i++) {
 		if (i < n && (col[i] == UINT_MAX || !bidi_is_border(str[i])))
 			continue;
-		if (i > a)
-			bidi_layout_run(str + a, col + a, i - a, base, width, bl, &v);
+		if (i > a) {
+			bidi_layout_run(str + a, col + a, i - a, base, width,
+			    bl, &v);
+		}
 		if (i < n) {
 			for (w = 0; w < width[col[i]]; w++)
 				bl->v2l[v++] = col[i] + w;
