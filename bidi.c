@@ -58,7 +58,8 @@ window_pane_bidi(struct window_pane *wp, struct screen *s)
 
 	/*
 	 * An application that set the bidi mode chooses the direction; for
-	 * any other it comes from the text.
+	 * any other it comes from the text, with the direction set by SCP (LTR
+	 * by default) for a line without a strong character.
 	 */
 	flags = BIDI_LAYOUT;
 	if (mode & MODE_BIDI_RTL)

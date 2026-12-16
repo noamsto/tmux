@@ -1507,7 +1507,7 @@ const struct options_table_entry options_table[] = {
 		  "the application sets the bidi mode ('app'), always ('on') "
 		  "or never ('off'). If the application has not set the mode, "
 		  "each line's direction comes from its first strong "
-		  "character."
+		  "character (or the direction set by SCP if it has none)."
 	},
 
 	{ .name = "clock-mode-colour",
