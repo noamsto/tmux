@@ -31,7 +31,9 @@
  * Lay out a line of a pane screen whose application asked for implicit bidi
  * (BDSM set), for a terminal in explicit mode: the cells are reordered into
  * visual order with FriBidi, characters at RTL levels are mirrored and Arabic
- * is shaped into presentation forms. Each pane row is one paragraph.
+ * is shaped into presentation forms. Each pane row is one paragraph, except
+ * that box-drawing borders stay at their columns and the text between them is
+ * a paragraph of its own, so an RTL table row keeps its columns in place.
  */
 
 #ifdef HAVE_FRIBIDI
@@ -54,10 +56,14 @@ window_pane_bidi(struct window_pane *wp, struct screen *s)
 	if (layout == 0 || (layout == 2 && (~mode & MODE_BIDI)))
 		return (0);
 
+	/*
+	 * An application that set the bidi mode chooses the direction; for
+	 * any other it comes from the text.
+	 */
 	flags = BIDI_LAYOUT;
 	if (mode & MODE_BIDI_RTL)
 		flags |= BIDI_RTL;
-	if (mode & MODE_BIDI_AUTO)
+	if ((mode & MODE_BIDI_AUTO) || (~mode & MODE_BIDI))
 		flags |= BIDI_AUTO;
 	return (flags);
 }
@@ -99,7 +105,100 @@ bidi_is_control(int wc)
 	    wc == 0x061c);				/* ALM */
 }
 
-/* Lay out line py of a screen. */
+/* Is this a box-drawing character with a vertical stroke (a table border)? */
+static int
+bidi_is_border(int wc)
+{
+	if (wc < 0x2500 || wc > 0x257f)
+		return (0);
+	switch (wc) {
+	case 0x2500:	/* horizontal lines */
+	case 0x2501:
+	case 0x2504:
+	case 0x2505:
+	case 0x2508:
+	case 0x2509:
+	case 0x254c:
+	case 0x254d:
+	case 0x2550:
+	case 0x2574:	/* horizontal half lines */
+	case 0x2576:
+	case 0x2578:
+	case 0x257a:
+	case 0x257c:
+	case 0x257e:
+	case 0x2571:	/* diagonals */
+	case 0x2572:
+	case 0x2573:
+		return (0);
+	}
+	return (1);
+}
+
+/*
+ * Lay out n characters of a line as one paragraph and place them in visual
+ * order from visual column *v.
+ */
+static void
+bidi_layout_run(FriBidiChar *str, u_int *col, u_int n, FriBidiParType base,
+    u_int *width, struct bidi_line *bl, u_int *v)
+{
+	FriBidiCharType		*types;
+	FriBidiBracketType	*btypes;
+	FriBidiLevel		*levels;
+	FriBidiArabicProp	*props;
+	FriBidiStrIndex		*map;
+	u_int			 i, j, w, x;
+	int			 shaped = 0;
+
+	types = xcalloc(n, sizeof *types);
+	btypes = xcalloc(n, sizeof *btypes);
+	levels = xcalloc(n, sizeof *levels);
+	props = xcalloc(n, sizeof *props);
+	map = xcalloc(n, sizeof *map);
+
+	for (i = 0; i < n; i++)
+		map[i] = i;
+	fribidi_get_bidi_types(str, n, types);
+	fribidi_get_bracket_types(str, n, types, btypes);
+	if (fribidi_get_par_embedding_levels_ex(types, btypes, n, &base,
+	    levels) == 0)
+		goto place;
+	fribidi_get_joining_types(str, n, props);
+	fribidi_join_arabic(types, n, levels, props);
+	fribidi_shape(FRIBIDI_FLAG_SHAPE_MIRRORING|FRIBIDI_FLAG_SHAPE_ARAB_PRES,
+	    levels, n, props, str);
+	if (fribidi_reorder_line(0, types, n, 0, base, levels, NULL, map) == 0) {
+		for (i = 0; i < n; i++)
+			map[i] = i;
+		goto place;
+	}
+	shaped = 1;
+
+place:
+	for (i = 0; i < n; i++) {
+		j = map[i];
+		x = col[j];
+		if (x == UINT_MAX)
+			continue;
+		if (shaped)
+			bl->wc[x] = str[j];
+		for (w = 0; w < width[x]; w++)
+			bl->v2l[(*v)++] = x + w;
+	}
+
+	free(types);
+	free(btypes);
+	free(levels);
+	free(props);
+	free(map);
+}
+
+/*
+ * Lay out line py of a screen. Box-drawing borders keep their columns and the
+ * text between two borders (a table cell) is laid out on its own, so it stays
+ * between them.
+ */
 static void
 bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
 {
@@ -107,13 +206,9 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
 	struct bidi_text	  bt = { 0 };
 	FriBidiChar		 *str;
 	FriBidiCharType		 *types;
-	FriBidiBracketType	 *btypes;
-	FriBidiLevel		 *levels;
-	FriBidiArabicProp	 *props;
-	FriBidiStrIndex		 *map;
-	FriBidiParType		  base;
+	FriBidiParType		  base, dir;
 	u_int			  sx = screen_size_x(s), *col, *width;
-	u_int			  n, x, v, i, j, w, offset;
+	u_int			  n, x, v, i, a, w, offset;
 	int			  wc;
 
 	bl->sx = sx;
@@ -151,56 +246,45 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
 	col = bt.col;
 	n = bt.n;
 
-	types = xcalloc(n, sizeof *types);
-	btypes = xcalloc(n, sizeof *btypes);
-	levels = xcalloc(n, sizeof *levels);
-	props = xcalloc(n, sizeof *props);
-	map = xcalloc(n, sizeof *map);
-
-	fribidi_get_bidi_types(str, n, types);
-	fribidi_get_bracket_types(str, n, types, btypes);
-	if (flags & BIDI_AUTO)
-		base = (flags & BIDI_RTL) ? FRIBIDI_PAR_WRTL : FRIBIDI_PAR_WLTR;
-	else
-		base = (flags & BIDI_RTL) ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
-	for (i = 0; i < n; i++)
-		map[i] = i;
-	if (fribidi_get_par_embedding_levels_ex(types, btypes, n, &base,
-	    levels) == 0)
-		goto identity;
-	fribidi_get_joining_types(str, n, props);
-	fribidi_join_arabic(types, n, levels, props);
-	fribidi_shape(FRIBIDI_FLAG_SHAPE_MIRRORING|FRIBIDI_FLAG_SHAPE_ARAB_PRES,
-	    levels, n, props, str);
-	if (fribidi_reorder_line(0, types, n, 0, base, levels, NULL, map) == 0)
-		goto identity;
-
-	/* Lay the characters out left to right in visual order. */
-	v = 0;
-	for (i = 0; i < n; i++) {
-		j = map[i];
-		x = col[j];
-		if (x == UINT_MAX)
-			continue;
-		bl->wc[x] = str[j];
-		for (w = 0; w < width[x]; w++)
-			bl->v2l[v++] = x + w;
+	/*
+	 * The direction is the application's, or with autodetection that of
+	 * the first strong character of the line; each cell then takes that of
+	 * its own first strong character, or the line's if it has none.
+	 */
+	base = (flags & BIDI_RTL) ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
+	if (flags & BIDI_AUTO) {
+		types = xcalloc(n, sizeof *types);
+		fribidi_get_bidi_types(str, n, types);
+		dir = fribidi_get_par_direction(types, n);
+		free(types);
+		if (dir != FRIBIDI_PAR_ON)
+			base = dir;
+		if (base == FRIBIDI_PAR_RTL)
+			base = FRIBIDI_PAR_WRTL;
+		else
+			base = FRIBIDI_PAR_WLTR;
 	}
-	goto out;
 
-identity:
-	for (x = 0; x < sx; x++)
-		bl->v2l[x] = x;
+	/*
+	 * Each border stays at its column; the runs between borders are laid
+	 * out left to right in visual order.
+	 */
+	v = 0;
+	for (a = 0, i = 0; i <= n; i++) {
+		if (i < n && (col[i] == UINT_MAX || !bidi_is_border(str[i])))
+			continue;
+		if (i > a)
+			bidi_layout_run(str + a, col + a, i - a, base, width, bl, &v);
+		if (i < n) {
+			for (w = 0; w < width[col[i]]; w++)
+				bl->v2l[v++] = col[i] + w;
+		}
+		a = i + 1;
+	}
 
-out:
 	free(width);
 	free(col);
 	free(str);
-	free(types);
-	free(btypes);
-	free(levels);
-	free(props);
-	free(map);
 }
 
 /* Free a laid out line. */
