@@ -1505,7 +1505,9 @@ const struct options_table_entry options_table[] = {
 	  .default_num = 2,
 	  .text = "Whether tmux lays out bidirectional text in the pane: when "
 		  "the application sets the bidi mode ('app'), always ('on') "
-		  "or never ('off')."
+		  "or never ('off'). If the application has not set the mode, "
+		  "each line's direction comes from its first strong "
+		  "character (or the direction set by SCP if it has none)."
 	},
 
 	{ .name = "clock-mode-colour",

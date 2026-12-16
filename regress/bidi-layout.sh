@@ -3,9 +3,10 @@
 
 # Test how a client whose terminal is in explicit bidi mode (the bidi feature)
 # shows panes: a pane whose application set the bidi mode (BDSM, SM 8) is laid
-# out by tmux with FriBidi, one paragraph per line, and written in visual order
-# (RTL lines aligned at the pane's right edge, mirrored brackets, Arabic
-# presentation forms); every other pane is written as it is. The cursor and
+# out by tmux with FriBidi, one paragraph per line or per table cell between
+# box-drawing borders, and written in visual order (RTL lines aligned at the
+# pane's right edge, mirrored brackets, Arabic presentation forms); every other
+# pane is written as it is. The cursor and
 # mouse columns are mapped through the layout, copy mode is laid out but copies
 # logical text, and the bidi-layout option turns the layout off or on per pane.
 #
@@ -132,11 +133,12 @@ has "visual order written" yes 'abc (x) \327\235\327\225\327\234\327\251'
 has "plain pane written as-is" yes "$HE abc"
 
 # 2. The bidi-layout option: off shows the bidi pane as written, on lays out
-#    a pane that never set the mode (LTR paragraph).
+#    a pane that never set the mode, each line in the direction of its first
+#    strong character (RTL here).
 $TMUX2 set -p -t:.0 bidi-layout off || exit 1
 $TMUX2 set -p -t:.1 bidi-layout on || exit 1
 check_line "bidi-layout off and on" 0 \
-	"$HE abc (x)                            │םולש abc"
+	"$HE abc (x)                            │$(printf '%32s' '')abc םולש"
 [ "$($TMUX2 display -p -t:.0 '#{pane_bidi_layout}')" = 0 ] ||
 	fail "pane_bidi_layout with bidi-layout off"
 [ "$($TMUX2 display -p -t:.1 '#{pane_bidi_layout}')" = 1 ] ||
@@ -191,5 +193,50 @@ case "$(line 0)" in
 esac
 [ "$($TMUX2 display -p -t:.0 '#{pane_bidi_layout}')" = 0 ] ||
 	fail "pane_bidi_layout in choose-tree"
+
+# start_on <command>
+#   Start with the left pane running the command and laid out with
+#   bidi-layout on.
+start_on() {
+	start "$1" "$PLAIN_PANE"
+	$TMUX2 set -p -t:.0 bidi-layout on || exit 1
+}
+
+# 8. Box-drawing borders stay at their columns and the text between two
+#    borders is laid out on its own, so each cell keeps its text: with the
+#    direction from the text, in an RTL paragraph (where the whole row would
+#    be mirrored) and in an LTR one (where two Hebrew cells would swap).
+TABLE="│ $HE world │ abc │"
+TABLE_SHOWN="│ world םולש │ abc │$(printf '%20s' '')│$PLAIN_SHOWN"
+start_on "printf '$TABLE'; exec sleep 100"
+check_line "table, bidi-layout on" 0 "$TABLE_SHOWN"
+start "printf '\\033[8h\\033[2 k$TABLE\\r\\n├────────────┼─────┤'; exec sleep 100" \
+	"$PLAIN_PANE"
+check_line "table, RTL" 0 "$TABLE_SHOWN"
+check_line "table rule, RTL" 1 "├────────────┼─────┤$(printf '%20s' '')│"
+start "printf '\\033[8h│ $HE │ עולם │'; exec sleep 100" "$PLAIN_PANE"
+check_line "table, LTR" 0 "│ םולש │ םלוע │$(printf '%25s' '')│$PLAIN_SHOWN"
+
+# 9. With bidi-layout on, a line whose first strong character is Hebrew is
+#    RTL even after a neutral prompt symbol (mirrored), and one whose first
+#    strong character is Latin is LTR.
+start_on "printf '❯ $HE עולם nix-amd-ai'; exec sleep 100"
+check_line "prompt" 0 \
+	"$(printf '%18s' '')nix-amd-ai םלוע םולש ❮│$PLAIN_SHOWN"
+start_on "printf 'abc $HE'; exec sleep 100"
+check_line "LTR line" 0 "abc םולש$(printf '%32s' '')│$PLAIN_SHOWN"
+
+# 10. A space typed after a Hebrew word puts the cursor left of the word.
+start_on "printf '$HE '; exec sleep 100"
+check_line "trailing space line" 0 "$(printf '%36s' '')םולש│$PLAIN_SHOWN"
+if ! wait_for_output 34 $TMUX display -p -t0:0.0 '#{cursor_x}' 2>/dev/null; then
+	fail "trailing space cursor at $($TMUX display -p -t0:0.0 '#{cursor_x}'), expected 34"
+fi
+start_on "printf '❯ $HE '; exec sleep 100"
+check_line "prompt trailing space line" 0 \
+	"$(printf '%34s' '')םולש ❮│$PLAIN_SHOWN"
+if ! wait_for_output 32 $TMUX display -p -t0:0.0 '#{cursor_x}' 2>/dev/null; then
+	fail "prompt trailing space cursor at $($TMUX display -p -t0:0.0 '#{cursor_x}'), expected 32"
+fi
 
 exit $exit_status
