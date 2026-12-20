@@ -247,6 +247,21 @@ static const struct tty_feature tty_feature_strikethrough = {
 	0
 };
 
+/*
+ * Terminal supports the bidi mode (BDSM, mode 8): reset, the terminal shows
+ * text in the order written (explicit), so tmux lays out bidi panes itself.
+ */
+static const char *const tty_feature_bidi_capabilities[] = {
+	"Dsbidi=\\E[8l",
+	"Enbidi=\\E[8h",
+	NULL
+};
+static const struct tty_feature tty_feature_bidi = {
+	"bidi",
+	tty_feature_bidi_capabilities,
+	0
+};
+
 /* Terminal supports synchronized updates. */
 static const char *const tty_feature_sync_capabilities[] = {
 	"Sync=\\E[?2026%?%p1%{1}%-%tl%eh%;",
@@ -438,6 +453,7 @@ static const struct tty_feature tty_feature_utf8 = {
 static const struct tty_feature *const tty_features[] = {
 	&tty_feature_256,
 	&tty_feature_appesc,
+	&tty_feature_bidi,
 	&tty_feature_bpaste,
 	&tty_feature_ccolour,
 	&tty_feature_clipboard,

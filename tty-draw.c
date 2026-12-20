@@ -216,7 +216,7 @@ void
 tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
     u_int atx, u_int aty, const struct tty_style_ctx *style_ctx)
 {
-	struct grid		*gd = s->grid;
+	struct grid		*gd = s->grid, *bidi = NULL;
 	const struct grid_cell	*gcp;
 	struct grid_cell	 gc, ngc, last;
 	struct grid_line	*gl, *pgl;
@@ -254,6 +254,18 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 		nx = tty->sx - atx;
 	if (nx == 0)
 		return;
+
+	/*
+	 * A laid out line is drawn from a copy in visual order, so px and nx are
+	 * visual columns.
+	 */
+	if (style_ctx->bidi != 0 && tty_has_bidi(tty)) {
+		bidi = bidi_get_line(s, py, style_ctx->bidi);
+		if (bidi != NULL) {
+			gd = bidi;
+			py = 0;
+		}
+	}
 
 	/*
 	 * Clamp the width to cellsize - note this is not cellused, because
@@ -472,6 +484,8 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 	}
 
 out:
+	if (bidi != NULL)
+		grid_destroy(bidi);
 	tty->flags = (tty->flags & ~TTY_NOCURSOR)|flags;
 	tty_update_mode(tty, tty->mode, s);
 }
