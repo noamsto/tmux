@@ -392,8 +392,12 @@ recalculate_size(struct window *w, int now)
 	    recalculate_size_skip_client, &sx, &sy, &xpixel, &ypixel);
 	if (changed) {
 		w->scroll_vsx = sx;
-		if (layout_scroll_active(w))
+		if (layout_scroll_active(w)) {
+			/* The view may change without the strip changing. */
+			if ((w->flags & WINDOW_ZOOMED) && layout_scroll_zoom(w))
+				server_redraw_window(w);
 			sx = layout_scroll_width(w);
+		}
 	}
 	if (xpixel == 0)
 		xpixel = DEFAULT_XPIXEL;

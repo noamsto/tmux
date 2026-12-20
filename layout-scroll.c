@@ -158,8 +158,9 @@ layout_scroll_parse_width(const char *s, u_int vsx, u_int *width)
 	char	*end;
 	double	 value, cells;
 
+	/* Written so that NaN fails both checks. */
 	value = strtod(s, &end);
-	if (end == s || value <= 0)
+	if (end == s || !(value > 0))
 		return (-1);
 	if (*end == '%') {
 		end++;
@@ -171,7 +172,7 @@ layout_scroll_parse_width(const char *s, u_int vsx, u_int *width)
 		cells = value;
 	while (*end == ' ')
 		end++;
-	if (*end != '\0' || cells > WINDOW_MAXIMUM)
+	if (*end != '\0' || !(cells <= WINDOW_MAXIMUM))
 		return (-1);
 	*width = cells;
 	return (0);
@@ -259,6 +260,34 @@ layout_scroll_split(struct window_pane *wp, int size, int flags)
 	layout_scroll_fit(w);
 
 	return (lcnew);
+}
+
+/*
+ * Put a cell which is becoming tiled again back as a column of the default
+ * width, growing the strip. Returns 0 if the cell is not going to be a column.
+ */
+int
+layout_scroll_insert_column(struct window *w, struct layout_cell *lc)
+{
+	struct layout_cell	*root = w->layout_root;
+	u_int			 width, min;
+
+	if (!layout_scroll_active(w) ||
+	    (w->flags & WINDOW_ZOOMED) ||
+	    lc->parent != root ||
+	    root->type != LAYOUT_LEFTRIGHT)
+		return (0);
+
+	width = layout_scroll_default_width(w);
+	min = layout_cell_tree_minimum(w, lc, root, LAYOUT_LEFTRIGHT);
+	if (width < min)
+		width = min;
+	if (root->g.sx + 1 + width > WINDOW_MAXIMUM)
+		width = WINDOW_MAXIMUM - root->g.sx - 1;
+	layout_set_size(lc, width, root->g.sy, 0, 0);
+	root->g.sx += width + 1;
+	layout_scroll_fit(w);
+	return (1);
 }
 
 /*
@@ -405,18 +434,24 @@ layout_scroll_neighbour_pane(struct window *w, struct window_pane *wp,
 	return (found);
 }
 
-/* Make a zoomed pane as wide as the view rather than the whole strip. */
-void
+/*
+ * Make a zoomed pane as wide as the view rather than the whole strip. Returns
+ * 1 if the pane changed.
+ */
+int
 layout_scroll_zoom(struct window *w)
 {
 	struct layout_cell	*root = w->layout_root;
+	u_int			 sx;
 
-	if (!layout_scroll_active(w) ||
-	    w->scroll_vsx == 0 ||
-	    w->scroll_vsx >= w->sx)
-		return;
-	layout_set_size(root, w->scroll_vsx, root->g.sy, 0, 0);
+	if (!layout_scroll_active(w) || w->scroll_vsx == 0)
+		return (0);
+	sx = (w->scroll_vsx < w->sx) ? w->scroll_vsx : w->sx;
+	if (root->g.sx == sx)
+		return (0);
+	layout_set_size(root, sx, root->g.sy, 0, 0);
 	layout_fix_panes(w, NULL);
+	return (1);
 }
 
 /*
@@ -434,8 +469,12 @@ layout_scroll_active_bounds(struct window *w, u_int *x, u_int *sx)
 		return;
 	lc = wp->layout_cell;
 	if (!layout_cell_is_tiled(lc)) {
-		*x = wp->xoff;
-		*sx = wp->sx;
+		/* A floating pane may hang off the left edge. */
+		if (wp->xoff >= 0) {
+			*x = wp->xoff;
+			*sx = wp->sx;
+		} else if ((u_int)-wp->xoff < wp->sx)
+			*sx = wp->sx + wp->xoff;
 		return;
 	}
 	lc = layout_scroll_column(w, lc);

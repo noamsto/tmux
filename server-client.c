@@ -1520,7 +1520,7 @@ have_event:
 		c->tty.mouse_drag_release = NULL;
 		c->tty.mouse_scrolling_flag = 0;
 
-		/* The scroll layout view stays put during a drag. */
+		/* The scroll layout view was held during the drag. */
 		if (c->session != NULL &&
 		    c->session->curw != NULL &&
 		    layout_scroll_active(c->session->curw->window))

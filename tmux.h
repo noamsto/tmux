@@ -4202,6 +4202,8 @@ int		 layout_scroll_is_column(struct window *, struct layout_cell *);
 struct layout_cell *layout_scroll_column(struct window *,
 		     struct layout_cell *);
 struct layout_cell *layout_scroll_split(struct window_pane *, int, int);
+int		 layout_scroll_insert_column(struct window *,
+		     struct layout_cell *);
 void		 layout_scroll_resize_column(struct window *,
 		     struct layout_cell *, int);
 int		 layout_scroll_set_width(struct window *, struct layout_cell *,
@@ -4212,7 +4214,7 @@ int		 layout_scroll_move_column(struct window *, struct layout_cell *,
 		     int);
 struct window_pane *layout_scroll_neighbour_pane(struct window *,
 		     struct window_pane *, int);
-void		 layout_scroll_zoom(struct window *);
+int		 layout_scroll_zoom(struct window *);
 u_int		 layout_scroll_offset(struct client *, struct window *, u_int);
 u_int		 layout_scroll_animate(struct client *, u_int, u_int);
 void		 layout_scroll_stop(struct client *);

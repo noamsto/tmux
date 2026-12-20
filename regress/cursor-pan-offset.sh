@@ -16,13 +16,13 @@ trap 'exit 1' 1 2 15
 
 # The pane's cursor is at window column 70, row 2.
 $TMUX2 new-session -d -x120 -y10 "printf '\\033[3;71H'; exec cat" || exit 1
+wait_for_output '70 2' $TMUX2 display -p '#{cursor_x} #{cursor_y}' || exit 1
 $TMUX2 set -g window-size manual \; resize-window -x120 -y10 || exit 1
 $TMUX new-session -d -x60 -y11 "$TMUX2 attach" || exit 1
 wait_for_clients 1 $TMUX2 || exit 1
 
 # Pan the client 40 columns right: the cursor is at client column 30.
 $TMUX2 refresh-client -R 40 || exit 1
-wait_for_output 1 $TMUX display -p '#{cursor_flag}' || exit 1
 
 # A floating pane over window column 30 does not cover the cursor. The
 # status line changes after the pane is created, so once it is seen, the

@@ -58,11 +58,11 @@ cmd_scroll_column_exec(struct cmd *self, struct cmdq_item *item)
 		cmdq_error(item, "scroll-layout is not on");
 		return (CMD_RETURN_ERROR);
 	}
+	server_unzoom_window(w);
 	if (wp->layout_cell == NULL || !layout_cell_is_tiled(wp->layout_cell)) {
 		cmdq_error(item, "pane is not in a column");
 		return (CMD_RETURN_ERROR);
 	}
-	server_unzoom_window(w);
 	col = layout_scroll_column(w, wp->layout_cell);
 
 	if (args_has(args, 'l'))
@@ -82,6 +82,7 @@ cmd_scroll_column_exec(struct cmd *self, struct cmdq_item *item)
 	}
 
 	if (changed) {
+		tty_update_window_offset(w);
 		events_fire_window("window-layout-changed", w);
 		server_redraw_window(w);
 	}

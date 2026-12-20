@@ -2013,7 +2013,8 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
 	struct layout_cell	*lc;
 	enum layout_type	 type = LAYOUT_TOPBOTTOM;
 	u_int			 curval;
-	int			 size = -1;
+	int			 size = -1, scroll = 0, percent = 0;
+	const char		*value;
 	char			*error = NULL;
 
 	if (window_pane_is_floating(wp)) {
@@ -2025,9 +2026,14 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
 		type = LAYOUT_LEFTRIGHT;
 
 	if (args_has(args, 'l') || args_has(args, 'p')) {
-		if (type == LAYOUT_LEFTRIGHT && layout_scroll_active(w))
-			curval = layout_scroll_view_width(w);
-		else if (flags & SPAWN_FULLSIZE) {
+		/*
+		 * A scroll layout column percentage includes one border, as for
+		 * the scroll-layout-widths option.
+		 */
+		if (type == LAYOUT_LEFTRIGHT && layout_scroll_active(w)) {
+			scroll = 1;
+			curval = layout_scroll_view_width(w) + 1;
+		} else if (flags & SPAWN_FULLSIZE) {
 			if (type == LAYOUT_TOPBOTTOM)
 				curval = w->sy;
 			else
@@ -2043,12 +2049,17 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
 	if (args_has(args, 'l')) {
 		size = args_percentage_and_expand(args, 'l', 0, INT_MAX, curval,
 		    item, &error);
+		value = args_get(args, 'l');
+		percent = (*value != '\0' && value[strlen(value) - 1] == '%');
 	} else if (args_has(args, 'p')) {
 		size = args_strtonum_and_expand(args, 'p', 0, 100, item,
 		    &error);
 		if (error == NULL)
 			size = curval * size / 100;
+		percent = 1;
 	}
+	if (error == NULL && scroll && percent && size > 0)
+		size--;
 	if (error != NULL) {
 		xasprintf(cause, "invalid tiled geometry %s", error);
 		free(error);
@@ -2357,6 +2368,10 @@ layout_remove_tile(struct window *w, struct layout_cell *lc)
 	if (lcneighbour == NULL) {
 		if (lc->parent != NULL)
 			layout_remove_tile(w, lc->parent);
+	} else if (w != NULL && layout_scroll_is_column(w, lc)) {
+		/* The strip loses the column rather than a neighbour growing. */
+		w->layout_root->g.sx -= lc->g.sx + 1;
+		layout_scroll_fit(w);
 	} else if ((lcparent = lcneighbour->parent) != NULL) {
 		type = lcparent->type;
 		/*
@@ -2416,6 +2431,8 @@ layout_insert_tile(struct window *w, struct layout_cell *lc)
 		else
 			size1 = lcparent->g.sy;
 		layout_resize_set_size(w, lc, type, size1);
+	} else if (layout_scroll_insert_column(w, lc)) {
+		/* A new column of the scroll layout; the strip grows. */
 	} else {
 		/*
 		 * If the neighbour is a node, a tiled child in the subtree of

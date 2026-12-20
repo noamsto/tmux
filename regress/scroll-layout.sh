@@ -116,23 +116,53 @@ $TMUX2 kill-pane -t main:.4 || exit 1
 check 200 $TMUX2 display -t main -p '#{window_width}'
 check '0+80 81+39 121+39 161+39 ' panes
 
-# Moving a column keeps the widths.
+# Moving a column keeps the widths and the view follows it.
 $TMUX2 select-pane -t main:.1 || exit 1
+check 40 offset "$A"
 $TMUX2 scroll-column -t main -r || exit 1
 check '0+80 121+39 81+39 161+39 ' panes
+check 80 offset "$A"
 $TMUX2 scroll-column -t main -l || exit 1
 check '0+80 81+39 121+39 161+39 ' panes
+check 80 offset "$A"
 
-# A zoomed pane is as wide as the view and the strip is left alone.
-$TMUX2 set-hook -g window-resized 'set -g @resized 1' || exit 1
+# Floating a column's only pane removes the column; tiling it again puts
+# it back at the default width.
+$TMUX2 break-pane -W -s main:.1 || exit 1
+check 160 $TMUX2 display -t main -p '#{window_width}'
+$TMUX2 join-pane -s main:.1 -t main:.1 || exit 1
+check '0+80 81+39 121+39 161+39 ' panes
+
+# A split percentage includes the border, as for the options.
+$TMUX2 split -h -t main:.0 -l 50% 'exec cat' || exit 1
+check '0+80 81+39 121+39 161+39 201+39 ' panes
+$TMUX2 kill-pane -t main:.1 || exit 1
+check '0+80 81+39 121+39 161+39 ' panes
+
+# A zoomed pane is as wide as the view, follows the view's width, and the
+# strip is left alone.
+$TMUX2 set -g @resized 0 \; set-hook -g window-resized 'set -g @resized 1' ||
+    exit 1
 $TMUX2 resize-pane -t main:.1 -Z || exit 1
 check '1 80 200' $TMUX2 display -t main:.1 -p \
     '#{window_zoomed_flag} #{pane_width} #{window_width}'
 $TMUX2 set -g status-left 'zoomed' || exit 1
 wait_for_text zoomed $TMUX capture-pane -p -t a || exit 1
 check '1 200' $TMUX2 display -t main -p '#{window_zoomed_flag} #{window_width}'
-[ -z "$($TMUX2 show -gv @resized)" ] || exit 1
+check 0 $TMUX2 show -gv @resized
+$TMUX resize-window -t a -x 70 || exit 1
+check '1 70 200' $TMUX2 display -t main:.1 -p \
+    '#{window_zoomed_flag} #{pane_width} #{window_width}'
+$TMUX resize-window -t a -x 80 || exit 1
+check '1 80 200' $TMUX2 display -t main:.1 -p \
+    '#{window_zoomed_flag} #{pane_width} #{window_width}'
 $TMUX2 resize-pane -t main:.1 -Z || exit 1
+check '0+80 81+39 121+39 161+39 ' panes
+
+# The hook does fire when the strip changes.
+$TMUX2 resize-pane -t main:.1 -R 1 || exit 1
+check 1 $TMUX2 show -gv @resized
+$TMUX2 resize-pane -t main:.1 -L 1 || exit 1
 check '0+80 81+39 121+39 161+39 ' panes
 
 # A new floating pane appears in the client's view.
