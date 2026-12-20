@@ -1928,6 +1928,11 @@ struct tty_style_ctx {
 	struct hyperlinks	*hyperlinks;
 };
 
+/* Bidi layout of a pane screen, from bidi_pane_flags. */
+#define BIDI_LAYOUT 0x1
+#define BIDI_RTL 0x2
+#define BIDI_AUTO 0x4
+
 /* Maximum reported terminal size. */
 #define CLIENT_MAX_TERM_SIZE 10000
 
@@ -3131,6 +3136,12 @@ void	environ_update(struct options *, struct environ *, struct environ *);
 void	environ_push(struct environ *);
 void printflike(2, 3) environ_log(struct environ *, const char *, ...);
 struct environ *environ_for_session(struct session *, int);
+
+/* bidi.c */
+int	 bidi_pane_flags(struct window_pane *, struct screen *);
+struct grid *bidi_get_line(struct screen *, u_int, int);
+u_int	 bidi_to_visual(struct screen *, u_int, int, u_int);
+u_int	 bidi_to_logical(struct screen *, u_int, int, u_int);
 
 /* tty-draw.c */
 void	tty_draw_line(struct tty *, struct screen *, u_int, u_int, u_int,

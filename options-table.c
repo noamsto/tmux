@@ -101,6 +101,9 @@ static const char *options_table_get_clipboard_list[] = {
 static const char *options_table_window_size_list[] = {
 	"largest", "smallest", "manual", "latest", NULL
 };
+static const char *options_table_bidi_layout_list[] = {
+	"off", "on", "app", NULL
+};
 static const char *options_table_remain_on_exit_list[] = {
 	"off", "on", "failed", "key", "failed-key", NULL
 };
@@ -1494,6 +1497,16 @@ const struct options_table_entry options_table[] = {
 	  .default_str = "#{?pane_in_mode,[tmux],#{pane_current_command}}"
 			 "#{?pane_dead,[dead],}",
 	  .text = "Format used to automatically rename windows."
+	},
+
+	{ .name = "bidi-layout",
+	  .type = OPTIONS_TABLE_CHOICE,
+	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
+	  .choices = options_table_bidi_layout_list,
+	  .default_num = 2,
+	  .text = "Whether tmux lays out bidirectional text in the pane: "
+		  "never ('off'), always ('on') or when the application sets "
+		  "the bidi mode ('app')."
 	},
 
 	{ .name = "clock-mode-colour",
