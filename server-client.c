@@ -2577,8 +2577,8 @@ server_client_prompt_cursor(struct client *c, struct window_pane *wp, int *mode,
 	*cx = px - ox;
 	*cy = py - oy;
 
-	r = window_visible_ranges(wp, *cx, *cy, 1, NULL);
-	if (window_position_is_visible(r, *cx)) {
+	r = window_visible_ranges(wp, px, py, 1, NULL);
+	if (window_position_is_visible(r, px)) {
 		if (status_at_line(c) == 0)
 			*cy += status_line_size(c);
 		if (status_side_at_column(c) == 0)
@@ -2688,8 +2688,10 @@ server_client_reset_state(struct client *c)
 				cx = wp->xoff + (int)px - (int)ox;
 				cy = wp->yoff + (int)s->cy - (int)oy;
 
-				r = window_visible_ranges(wp, cx, cy, 1, NULL);
-				if (!window_position_is_visible(r, cx))
+				/* Visible ranges are in window coordinates. */
+				r = window_visible_ranges(wp, cx + ox, cy + oy,
+				    1, NULL);
+				if (!window_position_is_visible(r, cx + ox))
 					cursor = 0;
 
 				if (window_pane_scrollbar_overlay_visible(wp)) {
