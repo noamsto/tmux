@@ -229,8 +229,9 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 	struct tty_style_ctx	 default_style_ctx = { 0 };
 	const struct grid_cell	*defaults;
 #ifdef ENABLE_IMAGES
+	const struct grid_line	*igl;
 	struct image		*im;
-	u_int			 x, y;
+	u_int			 img_py = py, x, y;
 #endif
 
 	if (style_ctx == NULL) {
@@ -254,6 +255,10 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 		nx = tty->sx - atx;
 	if (nx == 0)
 		return;
+
+#ifdef ENABLE_IMAGES
+	igl = grid_get_line(s->grid, s->grid->hsize + img_py);
+#endif
 
 	/*
 	 * A laid out line is drawn from a copy in visual order, so px and nx are
@@ -302,7 +307,8 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 		if (~gc.flags & GRID_FLAG_PADDING)
 			break;
 #ifdef ENABLE_IMAGES
-		if (image_grid_get_at(gd, i, gd->hsize + py, &im, &x, &y) == 1)
+		if (image_grid_get_at(s->grid, i, s->grid->hsize + img_py, &im,
+		    &x, &y) == 1)
 			break;
 #endif
 		cx++;
@@ -371,8 +377,8 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 
 #ifdef ENABLE_IMAGES
 				/* Map an image cell if needed. */
-				gcp = image_map_cell(tty, gd, px + i,
-				    gd->hsize + py, gcp, &gc, &empty);
+				gcp = image_map_cell(tty, s->grid, px + i,
+				    s->grid->hsize + img_py, gcp, &gc, &empty);
 #endif
 
 				/* Flush the background before clearing. */
@@ -385,8 +391,8 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 
 #ifdef ENABLE_IMAGES
 				/* Map an image cell if needed. */
-				gcp = image_map_cell(tty, gd, px + i,
-				    gd->hsize + py, gcp, &gc, NULL);
+				gcp = image_map_cell(tty, s->grid, px + i,
+				    s->grid->hsize + img_py, gcp, &gc, NULL);
 #endif
 
 				/* Work out empty cells. */
@@ -462,22 +468,35 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 		memcpy(&last, gcp, sizeof last);
 		if (empty != 0) {
 			i += empty;
-			n = tty_draw_line_collect_empty(gl, px + i, end, gcp);
-			if (n != 0) {
-				i += n;
-				grid_view_get_cell(gd, px + i - 1, py, &last);
+#ifdef ENABLE_IMAGES
+			if (igl->images == NULL)
+#endif
+			{
+				n = tty_draw_line_collect_empty(gl, px + i, end,
+				    gcp);
+				if (n != 0) {
+					i += n;
+					grid_view_get_cell(gd, px + i - 1, py,
+					    &last);
+				}
 			}
 		} else {
 			i += gcp->data.width;
 			if (gcp->data.size == 1 && gcp->data.width == 1) {
-				n = tty_draw_line_collect(gl, px + i - 1, end,
-				    buf + len, (sizeof buf) - len);
-				if (n != 0) {
-					len += n;
-					width += n;
-					i += n;
-					last.data.data[0] = buf[len - 1];
-					current_state = TTY_DRAW_LINE_SAME;
+#ifdef ENABLE_IMAGES
+				if (igl->images == NULL)
+#endif
+				{
+					n = tty_draw_line_collect(gl,
+					    px + i - 1, end, buf + len,
+					    (sizeof buf) - len);
+					if (n != 0) {
+						len += n;
+						width += n;
+						i += n;
+						last.data.data[0] = buf[len - 1];
+						current_state = TTY_DRAW_LINE_SAME;
+					}
 				}
 			}
 		}
