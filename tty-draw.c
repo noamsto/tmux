@@ -230,6 +230,7 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 	const struct grid_cell	*defaults;
 #ifdef ENABLE_IMAGES
 	const struct grid_line	*igl;
+	struct grid_cell	 tmp;
 	struct image		*im;
 	u_int			 img_py = py, x, y;
 #endif
@@ -393,6 +394,20 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 				/* Map an image cell if needed. */
 				gcp = image_map_cell(tty, s->grid, px + i,
 				    s->grid->hsize + img_py, gcp, &gc, NULL);
+				if (igl->images != NULL && gcp->data.width > 1) {
+					for (j = 1; j < gcp->data.width &&
+					    i + j < nx; j++) {
+						if (image_map_cell(tty, s->grid,
+						    px + i + j,
+						    s->grid->hsize + img_py,
+						    gcp, &tmp, NULL) == &tmp) {
+							gc.flags &= ~GRID_FLAG_TAB;
+							utf8_set(&gc.data, ' ');
+							gcp = &gc;
+							break;
+						}
+					}
+				}
 #endif
 
 				/* Work out empty cells. */

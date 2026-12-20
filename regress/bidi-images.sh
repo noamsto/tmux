@@ -13,6 +13,7 @@ python3 -B - "$TEST_TMUX" <<'PY'
 import sys
 from image_test import image_test, sixel, kitty, check_image
 from image_terminal import Terminal
+from image_kitty import KittyTerminal
 
 tmux = sys.argv[1]
 
@@ -76,22 +77,41 @@ with image_test(tmux) as test:
     assert line0.endswith('םולש'), repr(line0)
 
 
-# 2. Kitty graphics backend: BDSM off vs on, emit and redraw.
+# 2. Kitty graphics backend: BDSM off vs on (LTR and RTL), emit and redraw.
 kitty_wire = kitty('a=T,f=24,s=2,v=2,c=2,r=1', bytes([255, 0, 0] * 4))
 with image_test(tmux) as test:
     check_bidi_support(test)
     client = attach_bidi(test, graphical=True, kitty_graphics=True)
+    term = KittyTerminal()
+
+    def expected_rect(col):
+        return {(col * 8 + xx, yy): (255, 0, 0)
+            for yy in range(16) for xx in range(16)}
 
     test.emit(kitty_wire)
-    assert b'\033_G' in client.data, 'missing Kitty output with BDSM off'
+    term.feed(client.data)
+    term.check(expected_rect(0))
     test.redraw()
-    assert b'\033_G' in client.data, 'missing Kitty redraw with BDSM off'
+    term.feed(client.data)
+    term.check(expected_rect(0))
 
     test.emit(b'\033[2J\033[H\033[8h' + kitty_wire)
     assert test.run('display-message', '-p', '#{pane_bidi_layout}') == '1'
-    assert b'\033_G' in client.data, 'missing Kitty output with BDSM on'
+    term.feed(client.data)
+    term.check(expected_rect(0))
     test.redraw()
-    assert b'\033_G' in client.data, 'missing Kitty redraw with BDSM on'
+    term.feed(client.data)
+    term.check(expected_rect(0))
+
+    # RTL with Hebrew text before the Kitty image: text at right edge, image at
+    # logical columns 5..6.
+    test.emit(b'\033[2J\033[H\033[8h\033[2 k' + 'שלום '.encode() + kitty_wire)
+    term.feed(client.data)
+    test.redraw()
+    term.feed(client.data)
+    term.check(expected_rect(5))
+    line0 = ''.join(term.cells.get((x, 0), (' ',))[0] for x in range(40))
+    assert line0.endswith('םולש'), repr(line0)
 
 
 # 3. Text fallback backend: BDSM off vs on (LTR, offset empty collection,
@@ -163,4 +183,28 @@ with image_test(tmux) as test:
         assert (fg, bg) == ((0, 0, 255), (255, 0, 0)), (col, fg, bg)
     for col in (20, 33, 36, 39):
         assert term.cells[col, 0][0] == 'A', (col, term.cells.get((col, 0)))
+
+    # BDSM on, RTL where a tab (GRID_FLAG_TAB, width 8) spans across the
+    # image's logical columns (34..35) in visual order.
+    test.emit(b'\033[2J\033[H\033[8h\033[2 k\033[1;35H' + fb_wire +
+        b'\033[1;1H\tA\033[2;1H')
+    test.redraw()
+    term = Terminal()
+    term.feed(client.data)
+    for col in (34, 35):
+        ch, fg, bg, bold = term.cells[col, 0]
+        assert ch == '\u2584' and not bold, (col, ch, bold)
+        assert (fg, bg) == ((0, 0, 255), (255, 0, 0)), (col, fg, bg)
+
+    # BDSM on, RTL where a wide (width-2) character's continuation column
+    # lands on the image's logical column (35..36).
+    test.emit(b'\033[2J\033[H\033[8h\033[2 k\033[1;36H' + fb_wire +
+        b'\033[1;1HA' + ('中' * 10).encode() + b'\033[2;1H')
+    test.redraw()
+    term = Terminal()
+    term.feed(client.data)
+    for col in (35, 36):
+        ch, fg, bg, bold = term.cells[col, 0]
+        assert ch == '\u2584' and not bold, (col, ch, bold)
+        assert (fg, bg) == ((0, 0, 255), (255, 0, 0)), (col, fg, bg)
 PY
