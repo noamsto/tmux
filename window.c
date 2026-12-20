@@ -433,6 +433,7 @@ window_create(u_int sx, u_int sy, u_int xpixel, u_int ypixel)
 	w->sy = sy;
 	w->manual_sx = sx;
 	w->manual_sy = sy;
+	w->scroll_vsx = sx;
 	w->xpixel = xpixel;
 	w->ypixel = ypixel;
 
@@ -1031,6 +1032,7 @@ window_zoom(struct window_pane *wp)
 
 	w->saved_layout_root = w->layout_root;
 	layout_init(w, wp);
+	layout_scroll_zoom(w);
 	TAILQ_FOREACH(wp1, &w->panes, entry) {
 		lc = wp1->saved_layout_cell;
 		if (wp1 == wp ||

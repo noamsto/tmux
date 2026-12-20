@@ -146,6 +146,7 @@ dist_tmux_SOURCES = \
 	cmd-rotate-window.c \
 	cmd-run-shell.c \
 	cmd-save-buffer.c \
+	cmd-scroll-column.c \
 	cmd-select-layout.c \
 	cmd-select-pane.c \
 	cmd-select-window.c \
@@ -189,6 +190,7 @@ dist_tmux_SOURCES = \
 	key-bindings.c \
 	key-string.c \
 	layout-custom.c \
+	layout-scroll.c \
 	layout-set.c \
 	layout.c \
 	log.c \

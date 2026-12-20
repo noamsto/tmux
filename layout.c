@@ -488,7 +488,7 @@ layout_cell_minimum(struct window *w, struct layout_cell *lc,
 }
 
 /* Minimum size of a cell including all its tiled children and separators. */
-static u_int
+u_int
 layout_cell_tree_minimum(struct window *w, struct layout_cell *lc,
     struct layout_cell *root, enum layout_type type)
 {
@@ -1001,7 +1001,13 @@ layout_destroy_cell(struct window *w, struct layout_cell *lc,
 	}
 
 	lcother = layout_cell_get_neighbour(lc);
-	if (lcother != NULL) {
+	if (lcother != NULL &&
+	    w != NULL &&
+	    lcroot == &w->layout_root &&
+	    layout_scroll_is_column(w, lc)) {
+		/* The strip loses the column rather than a neighbour growing. */
+		lcparent->g.sx -= lc->g.sx + 1;
+	} else if (lcother != NULL) {
 		if (lcparent->type == LAYOUT_LEFTRIGHT)
 			change = lc->g.sx + 1;
 		else
@@ -1174,10 +1180,15 @@ layout_resize_pane_to(struct window_pane *wp, enum layout_type type,
 		lc = lcparent;
 		lcparent = lc->parent;
 	}
-	if (lcparent == NULL)
-		return;
 
 	/* -x/-y are content size; grow to include separate borders. */
+	if (type == LAYOUT_LEFTRIGHT && layout_scroll_is_column(w, lc)) {
+		new_size += layout_separate_borders(w, w->layout_root, lc, type);
+		layout_scroll_set_width(w, lc, new_size);
+		return;
+	}
+	if (lcparent == NULL)
+		return;
 	new_size += layout_separate_borders(w, w->layout_root, lc, type);
 
 	/* Work out the size adjustment. */
@@ -1272,6 +1283,13 @@ layout_resize_layout(struct window *w, struct layout_cell *lc,
 {
 	int	needed, size;
 
+	/* A column of the scroll layout changes alone. */
+	if (type == LAYOUT_LEFTRIGHT && layout_scroll_is_column(w, lc)) {
+		layout_scroll_resize_column(w, lc, change);
+		events_fire_window("window-layout-changed", w);
+		return;
+	}
+
 	/* Grow or shrink the cell. */
 	needed = change;
 	while (needed != 0) {
@@ -1306,6 +1324,12 @@ layout_resize_pane(struct window_pane *wp, enum layout_type type, int change,
 	while (lcparent != NULL && lcparent->type != type) {
 		lc = lcparent;
 		lcparent = lc->parent;
+	}
+
+	/* A column of the scroll layout changes alone, even the last. */
+	if (type == LAYOUT_LEFTRIGHT && layout_scroll_is_column(wp->window, lc)) {
+		layout_resize_layout(wp->window, lc, type, change, opposite);
+		return;
 	}
 	if (lcparent == NULL)
 		return;
@@ -1698,12 +1722,20 @@ layout_split_pane(struct window_pane *wp, enum layout_type type, int size,
 	u_int			 new_size, saved_size, resize_first = 0;
 	int			 full_size = (flags & SPAWN_FULLSIZE);
 	int			 before = (flags & SPAWN_BEFORE);
+	int			 scroll = layout_scroll_active(wp->window);
+
+	/* With the scroll layout, a left-right split adds a new column. */
+	if (scroll && type == LAYOUT_LEFTRIGHT)
+		return (layout_scroll_split(wp, size, flags));
 
 	/*
 	 * If full_size is specified, add a new cell at the top of the window
-	 * layout. Otherwise, split the cell for the current pane.
+	 * layout (or of the column for the scroll layout). Otherwise, split
+	 * the cell for the current pane.
 	 */
-	if (full_size)
+	if (full_size && scroll)
+		lc = layout_scroll_column(wp->window, wp->layout_cell);
+	else if (full_size)
 		lc = wp->window->layout_root;
 	else
 		lc = wp->layout_cell;
@@ -1868,6 +1900,7 @@ layout_close_pane(struct window_pane *wp)
 	if (w->layout_root != NULL) {
 		layout_fix_offsets(w);
 		layout_fix_panes(w, NULL);
+		layout_scroll_fit(w);
 	}
 	events_fire_window("window-layout-changed", w);
 }
@@ -1992,7 +2025,9 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
 		type = LAYOUT_LEFTRIGHT;
 
 	if (args_has(args, 'l') || args_has(args, 'p')) {
-		if (flags & SPAWN_FULLSIZE) {
+		if (type == LAYOUT_LEFTRIGHT && layout_scroll_active(w))
+			curval = layout_scroll_view_width(w);
+		else if (flags & SPAWN_FULLSIZE) {
 			if (type == LAYOUT_TOPBOTTOM)
 				curval = w->sy;
 			else
@@ -2065,17 +2100,27 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
     enum pane_lines lines, struct window *w, struct layout_geometry *lg,
     char **cause)
 {
-	int	 sx, sy, ox, oy, pad;
+	int	 sx, sy, ox, oy, pad, base = 0, relative = 0;
+	u_int	 vsx;
 	char	*error = NULL;
 
-	sx = lg->sx == UINT_MAX ? w->sx / 2 : lg->sx;
+	/*
+	 * With the scroll layout, sizes are of the view and positions are from
+	 * the creating client's offset, so the pane appears where it is seen.
+	 */
+	vsx = layout_scroll_view_width(w);
+	if (layout_scroll_active(w))
+		base = layout_scroll_client_offset(
+		    cmdq_get_target_client(item), w);
+
+	sx = lg->sx == UINT_MAX ? vsx / 2 : lg->sx;
 	sy = lg->sy == UINT_MAX ? w->sy / 4 : lg->sy;
 	ox = lg->xoff;
 	oy = lg->yoff;
 
 	if (args_has(args, 'x')) {
 		sx = args_percentage_and_expand(args, 'x', 0, PANE_MAXIMUM,
-		    w->sx, item, &error);
+		    vsx, item, &error);
 		if (error != NULL) {
 			xasprintf(cause, "position %s", error);
 			free(error);
@@ -2096,8 +2141,9 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
 			sy -= 2;
 	}
 	if (args_has(args, 'X')) {
-		ox = args_percentage_and_expand(args, 'X', -sx, w->sx,
-		    w->sx, item, &error);
+		ox = args_percentage_and_expand(args, 'X', -sx, vsx,
+		    vsx, item, &error);
+		relative = 1;
 		if (error != NULL) {
 			xasprintf(cause, "position %s", error);
 			free(error);
@@ -2127,10 +2173,11 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
 			else
 				pad = 0;
 			ox = w->last_new_pane_x + 4;
-			if (ox + sx + pad > (int)w->sx)
+			if (ox + sx + pad > (int)vsx)
 				ox = 4;
 		}
 		w->last_new_pane_x = ox;
+		relative = 1;
 	} else if (args_has(args, 'X'))
 		if (lines != PANE_LINES_NONE)
 			ox += 1;
@@ -2162,7 +2209,7 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
 
 	lg->sx = sx;
 	lg->sy = sy;
-	lg->xoff = ox;
+	lg->xoff = relative ? ox + base : ox;
 	lg->yoff = oy;
 	return (0);
 }

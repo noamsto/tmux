@@ -524,6 +524,7 @@ server_client_lost(struct client *c)
 	free(c->message_string);
 	if (event_initialized(&c->message_timer))
 		evtimer_del(&c->message_timer);
+	layout_scroll_stop(c);
 	prompt_free(c->prompt);
 
 	format_lost_client(c);
@@ -1519,6 +1520,12 @@ have_event:
 		c->tty.mouse_drag_release = NULL;
 		c->tty.mouse_scrolling_flag = 0;
 
+		/* The scroll layout view stays put during a drag. */
+		if (c->session != NULL &&
+		    c->session->curw != NULL &&
+		    layout_scroll_active(c->session->curw->window))
+			tty_update_client_offset(c);
+
 		/*
 		 * End a mouse drag by passing a MouseDragEnd key corresponding
 		 * to the button that started the drag.
@@ -2379,11 +2386,15 @@ server_client_check_window_resize(struct window *w)
 	if (~w->flags & WINDOW_RESIZE)
 		return;
 
+	/*
+	 * The scroll layout's width does not depend on the clients, so it is
+	 * applied even if the window is not visible.
+	 */
 	TAILQ_FOREACH(wl, &w->winlinks, wentry) {
 		if (wl->session->attached != 0 && wl->session->curw == wl)
 			break;
 	}
-	if (wl == NULL)
+	if (wl == NULL && !layout_scroll_active(w))
 		return;
 
 	log_debug("%s: resizing window @%u", __func__, w->id);

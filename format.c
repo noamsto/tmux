@@ -2997,6 +2997,46 @@ format_cb_pane_zoomed_flag(struct format_tree *ft)
 	return (NULL);
 }
 
+/* Callback for scroll_layout_left. */
+static void *
+format_cb_scroll_layout_left(struct format_tree *ft)
+{
+	u_int	left, right;
+
+	if (ft->c == NULL)
+		return (NULL);
+	layout_scroll_hidden(ft->c, &left, &right);
+	return (format_printf("%u", left));
+}
+
+/* Callback for scroll_layout_offset. */
+static void *
+format_cb_scroll_layout_offset(struct format_tree *ft)
+{
+	struct client	*c = ft->c;
+
+	if (c == NULL)
+		return (NULL);
+	if (c->session == NULL ||
+	    c->session->curw == NULL ||
+	    !layout_scroll_active(c->session->curw->window))
+		return (xstrdup("0"));
+	return (format_printf("%u", layout_scroll_client_offset(c,
+	    c->session->curw->window)));
+}
+
+/* Callback for scroll_layout_right. */
+static void *
+format_cb_scroll_layout_right(struct format_tree *ft)
+{
+	u_int	left, right;
+
+	if (ft->c == NULL)
+		return (NULL);
+	layout_scroll_hidden(ft->c, &left, &right);
+	return (format_printf("%u", right));
+}
+
 /* Callback for scroll_region_lower. */
 static void *
 format_cb_scroll_region_lower(struct format_tree *ft)
@@ -4202,6 +4242,15 @@ static const struct format_table_entry format_table[] = {
 	},
 	{ "pid", FORMAT_TABLE_STRING,
 	  format_cb_pid
+	},
+	{ "scroll_layout_left", FORMAT_TABLE_STRING,
+	  format_cb_scroll_layout_left
+	},
+	{ "scroll_layout_offset", FORMAT_TABLE_STRING,
+	  format_cb_scroll_layout_offset
+	},
+	{ "scroll_layout_right", FORMAT_TABLE_STRING,
+	  format_cb_scroll_layout_right
 	},
 	{ "scroll_region_lower", FORMAT_TABLE_STRING,
 	  format_cb_scroll_region_lower

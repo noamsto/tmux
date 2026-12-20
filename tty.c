@@ -1152,6 +1152,8 @@ tty_window_offset1(struct tty *tty, u_int *ox, u_int *oy, u_int *sx, u_int *sy)
 		*sx = w->sx;
 		*sy = w->sy;
 
+		if (layout_scroll_active(w))
+			layout_scroll_offset(c, w, tty->sx - side);
 		c->pan_window = NULL;
 		return (0);
 	}
@@ -1170,6 +1172,8 @@ tty_window_offset1(struct tty *tty, u_int *ox, u_int *oy, u_int *sx, u_int *sy)
 		else if (c->pan_oy + *sy > w->sy)
 			c->pan_oy = w->sy - *sy;
 		*oy = c->pan_oy;
+		if (layout_scroll_active(w))
+			*ox = layout_scroll_offset(c, w, *sx);
 		return (1);
 	}
 
@@ -1194,6 +1198,8 @@ tty_window_offset1(struct tty *tty, u_int *ox, u_int *oy, u_int *sx, u_int *sy)
 		else
 			*oy = cy - *sy + 1;
 	}
+	if (layout_scroll_active(w))
+		*ox = layout_scroll_offset(c, w, *sx);
 
 	c->pan_window = NULL;
 	return (1);
@@ -1223,6 +1229,7 @@ tty_update_client_offset(struct client *c)
 		return;
 
 	c->tty.oflag = tty_window_offset1(&c->tty, &ox, &oy, &sx, &sy);
+	ox = layout_scroll_animate(c, ox, sx);
 	if (ox == c->tty.oox &&
 	    oy == c->tty.ooy &&
 	    sx == c->tty.osx &&
