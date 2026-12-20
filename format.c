@@ -2243,6 +2243,7 @@ format_cb_pane_private_modes(struct format_tree *ft)
 		{ MODE_BRACKETPASTE,	2004 },	/* bracketed paste */
 		{ MODE_SYNC,		2026 },	/* synchronized output */
 		{ MODE_THEME_UPDATES,	2031 },	/* theme update notifications */
+		{ MODE_BIDI_AUTO,	2501 },	/* bidi auto-detect */
 	};
 	int	 mode;
 	char	*value = NULL, *tmp;

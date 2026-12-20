@@ -309,6 +309,7 @@ enum input_csi_type {
 	INPUT_CSI_QUERY,
 	INPUT_CSI_QUERY_PRIVATE,
 	INPUT_CSI_RM_PRIVATE,
+	INPUT_CSI_SCPD,
 	INPUT_CSI_SM_GRAPHICS,
 	INPUT_CSI_SM_PRIVATE,
 	INPUT_CSI_XDA
@@ -1724,6 +1725,9 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
 		case 4:		/* IRM */
 			n = (s->mode & MODE_INSERT) ? 1 : 2;
 			break;
+		case 8:		/* BDSM */
+			n = (s->mode & MODE_BIDI) ? 1 : 2;
+			break;
 		default:
 			n = 0;
 			break;
@@ -1795,6 +1799,9 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
 			break;
 		case 2031:	/* theme update notifications */
 			n = (s->mode & MODE_THEME_UPDATES) ? 1 : 2;
+			break;
+		case 2501:	/* bidi auto-detect */
+			n = (s->mode & MODE_BIDI_AUTO) ? 1 : 2;
 			break;
 		default:
 			n = 0;
@@ -1914,6 +1921,22 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
 	case INPUT_CSI_SCP:
 		input_save_state(ictx);
 		break;
+	case INPUT_CSI_SCPD:
+		switch (input_get(ictx, 0, 0, 0)) {
+		case -1:
+			break;
+		case 0:
+		case 1:
+			screen_write_mode_clear(sctx, MODE_BIDI_RTL);
+			break;
+		case 2:
+			screen_write_mode_set(sctx, MODE_BIDI_RTL);
+			break;
+		default:
+			log_debug("%s: unknown '%c'", __func__, ictx->ch);
+			break;
+		}
+		break;
 	case INPUT_CSI_SGR:
 		input_csi_dispatch_sgr(ictx);
 		break;
@@ -2012,6 +2035,10 @@ input_csi_dispatch(struct input_ctx *ictx)
 	case 'h':
 		if (strcmp(interm, "?") == 0)
 			type = INPUT_CSI_SM_PRIVATE;
+		break;
+	case 'k':
+		if (strcmp(interm, " ") == 0)
+			type = INPUT_CSI_SCPD;
 		break;
 	case 'l':
 		if (strcmp(interm, "?") == 0)
@@ -2117,6 +2144,9 @@ input_csi_dispatch_rm(struct input_ctx *ictx)
 		case 4:		/* IRM */
 			screen_write_mode_clear(sctx, MODE_INSERT);
 			break;
+		case 8:		/* BDSM */
+			screen_write_mode_clear(sctx, MODE_BIDI);
+			break;
 		case 34:
 			screen_write_mode_set(sctx, MODE_CURSOR_VERY_VISIBLE);
 			break;
@@ -2188,6 +2218,9 @@ input_csi_dispatch_rm_private(struct input_ctx *ictx)
 		case 2026:
 			screen_write_end_sync(sctx);
 			break;
+		case 2501:
+			screen_write_mode_clear(sctx, MODE_BIDI_AUTO);
+			break;
 		case 2031:
 			screen_write_mode_clear(sctx, MODE_THEME_UPDATES);
 			if (ictx->wp != NULL)
@@ -2213,6 +2246,9 @@ input_csi_dispatch_sm(struct input_ctx *ictx)
 			break;
 		case 4:		/* IRM */
 			screen_write_mode_set(sctx, MODE_INSERT);
+			break;
+		case 8:		/* BDSM */
+			screen_write_mode_set(sctx, MODE_BIDI);
 			break;
 		case 34:
 			screen_write_mode_clear(sctx, MODE_CURSOR_VERY_VISIBLE);
@@ -2298,6 +2334,9 @@ input_csi_dispatch_sm_private(struct input_ctx *ictx)
 			break;
 		case 2026:
 			screen_write_start_sync(wp);
+			break;
+		case 2501:
+			screen_write_mode_set(sctx, MODE_BIDI_AUTO);
 			break;
 		default:
 			log_debug("%s: unknown '%c'", __func__, ictx->ch);
