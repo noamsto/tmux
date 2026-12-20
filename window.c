@@ -2201,6 +2201,7 @@ window_pane_prompt_key(struct window_pane *wp, struct client *c, key_code key,
 	struct prompt			*prompt = wp->prompt;
 	struct window_pane_prompt	*wpp = wp->prompt_data;
 	enum prompt_key_result		 result;
+	struct mouse_event		 pm;
 	u_int				 wp_id = wp->id, x, y, py;
 	int				 redraw = 0;
 
@@ -2210,11 +2211,16 @@ window_pane_prompt_key(struct window_pane *wp, struct client *c, key_code key,
 	if (wpp != NULL)
 		wpp->c = c;
 	if (KEYC_IS_MOUSE(key)) {
+		/* The prompt is drawn as it is over any bidi layout. */
+		if (m != NULL) {
+			memcpy(&pm, m, sizeof pm);
+			pm.bidi = 0;
+		}
 		if (m == NULL ||
 		    MOUSE_BUTTONS(m->b) != MOUSE_BUTTON_1 ||
 		    MOUSE_DRAG(m->b) ||
 		    MOUSE_RELEASE(m->b) ||
-		    cmd_mouse_at(wp, m, &x, &y, 0) != 0)
+		    cmd_mouse_at(wp, &pm, &x, &y, 0) != 0)
 			result = PROMPT_KEY_NOT_HANDLED;
 		else {
 			if (options_get_number(oo, "status-position") == 0)
