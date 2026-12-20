@@ -469,6 +469,7 @@ enum {
 	/* Terminal replies, handled in tty-keys.c and never fired. */
 	KEYC_REPORT_CLIPBOARD,
 	KEYC_REPORT_SYNC,
+	KEYC_REPORT_BIDI,
 	KEYC_REPORT_KITTY_GRAPHICS,
 	KEYC_REPORT_DA,
 	KEYC_REPORT_DA2,
@@ -1975,6 +1976,8 @@ struct tty {
 	u_int		 rleft;
 	u_int		 rright;
 
+	int		 bidi_reply;
+
 	struct event	 event_in;
 	struct evbuffer	*in;
 	struct event	 event_out;
@@ -2012,13 +2015,15 @@ struct tty {
 #define TTY_GRACE 0x100000
 #define TTY_NOBACKOFF 0x200000
 #define TTY_HAVEPROGRAMSTATUS 0x400000
+#define TTY_HAVEBIDI 0x800000
 #define TTY_ALL_REQUEST_FLAGS \
 	(TTY_HAVEDA| \
 	 TTY_HAVEDA2| \
 	 TTY_HAVEXDA| \
 	 TTY_HAVESYNC| \
 	 TTY_HAVEKITTYGRAPHICS| \
-	 TTY_HAVEPROGRAMSTATUS)
+	 TTY_HAVEPROGRAMSTATUS| \
+	 TTY_HAVEBIDI)
 	int		 flags;
 
 	struct tty_term	*term;

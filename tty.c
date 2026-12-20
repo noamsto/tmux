@@ -423,8 +423,12 @@ tty_start_tty(struct tty *tty)
 			tty_putcode(tty, TTYC_CLEAR);
 	}
 	tty_putcode(tty, TTYC_SMKX);
-	if (tty_has_bidi(tty))
+	if (tty_has_bidi(tty)) {
+		/* Ask for the bidi mode first, so it can be put back on exit. */
+		if (~tty->flags & TTY_HAVEBIDI)
+			tty_puts(tty, "\033[8$p");
 		tty_putcode(tty, TTYC_DSBIDI);
+	}
 
 	if (tty_acs_needed(tty))
 		log_debug("%s: using capabilities for ACS", c->name);
@@ -482,6 +486,10 @@ tty_send_requests(struct tty *tty)
 		tty_puts(tty, "\033[?2026$p");
 	if (~flags & TTY_HAVEPROGRAMSTATUS)
 		tty_puts(tty, "\033]7501;?\033\\");
+#ifdef HAVE_FRIBIDI
+	if (~flags & TTY_HAVEBIDI)
+		tty_puts(tty, "\033[8$p");
+#endif
 
 #ifdef ENABLE_IMAGES
 	if (tty_term_flag(term, TTYC_XT) && (~flags & TTY_HAVEKITTYGRAPHICS))
@@ -603,6 +611,14 @@ tty_stop_tty(struct tty *tty)
 
 	if (tty_use_margin(tty))
 		tty_raw(tty, tty_term_string(tty->term, TTYC_DSMG));
+
+	/*
+	 * Put a terminal that was in implicit bidi mode back in it, on the
+	 * screen where it was asked.
+	 */
+	if (tty_has_bidi(tty) && tty->bidi_reply == 1)
+		tty_raw(tty, tty_term_string(tty->term, TTYC_ENBIDI));
+
 	if (options_get_number(global_options, "clear-on-attach"))
 		tty_raw(tty, tty_term_string(tty->term, TTYC_RMCUP));
 	else
