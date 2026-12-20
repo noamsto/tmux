@@ -1860,6 +1860,8 @@ struct mouse_event {
 
 	u_int		sgr_type;
 	u_int		sgr_b;
+
+	int		bidi;
 };
 
 /* Key delivery state. */

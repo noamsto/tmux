@@ -1391,6 +1391,7 @@ have_event:
 	m->w = -1;
 	m->wp = -1;
 	m->ignore = ignore;
+	m->bidi = tty_has_bidi(&c->tty);
 
 	if (server_client_check_mouse_status(c, m, type, x, y,
 	    &loc, &side) != 0) {
