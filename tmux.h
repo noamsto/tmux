@@ -1918,6 +1918,8 @@ struct tty_style_ctx {
 #define BIDI_LAYOUT 0x1
 #define BIDI_RTL 0x2
 #define BIDI_AUTO 0x4
+#define BIDI_DOMINANT 0x8
+#define BIDI_FIELDS 0x10
 
 /* Maximum reported terminal size. */
 #define CLIENT_MAX_TERM_SIZE 10000

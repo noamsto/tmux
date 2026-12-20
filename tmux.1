@@ -6721,6 +6721,55 @@ The alternate screen feature preserves the contents of the window when an
 interactive application starts and restores it on exit, so that any output
 visible before the application starts reappears unchanged after it exits.
 .Pp
+.It Xo Ic bidi\-direction
+.Op Cm first\-strong | dominant
+.Xc
+How a line laid out by
+.Nm
+(see
+.Ic bidi\-layout )
+takes its direction when the application has not set one with the bidi mode:
+from its first strong character
+.Pq Cm first\-strong ,
+or right to left if most of its words outside quoted fields are right to left
+.Pq Cm dominant .
+A word is a run between spaces and has the direction of its first strong
+character, a tie goes to the first strong word, and the text between
+box-drawing borders takes its direction in the same way.
+A line without a strong character takes the direction set by the application
+(SCP), left to right by default.
+.Pp
+.It Xo Ic bidi\-fields
+.Op Cm off | quotes
+.Xc
+If set to
+.Cm quotes ,
+text between a pair of matching quotes
+.Pf ( Ql \(aq ,
+.Ql \(dq
+or
+.Ql \[u05F4] )
+in a line laid out by
+.Nm
+is laid out as a paragraph of its own, in its own direction, with the quotes
+at its edges.
+A quote opens a field only when it is not preceded by a letter or a number,
+and closes it only when it is not followed by one.
+.Pp
+.It Xo Ic bidi\-layout
+.Op Cm off | on | app
+.Xc
+Whether
+.Nm
+lays out the bidirectional text of the pane for a terminal with the
+.Ic bidi
+feature: when the application sets the bidi mode
+.Pq Cm app ,
+always
+.Pq Cm on
+or never
+.Pq Cm off .
+.Pp
 .It Ic cursor\-colour Ar colour
 Set the colour of the cursor.
 .Pp

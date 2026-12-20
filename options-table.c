@@ -104,6 +104,12 @@ static const char *options_table_window_size_list[] = {
 static const char *options_table_bidi_layout_list[] = {
 	"off", "on", "app", NULL
 };
+static const char *options_table_bidi_direction_list[] = {
+	"first-strong", "dominant", NULL
+};
+static const char *options_table_bidi_fields_list[] = {
+	"off", "quotes", NULL
+};
 static const char *options_table_remain_on_exit_list[] = {
 	"off", "on", "failed", "key", "failed-key", NULL
 };
@@ -1496,6 +1502,26 @@ const struct options_table_entry options_table[] = {
 	  .default_str = "#{?pane_in_mode,[tmux],#{pane_current_command}}"
 			 "#{?pane_dead,[dead],}",
 	  .text = "Format used to automatically rename windows."
+	},
+
+	{ .name = "bidi-direction",
+	  .type = OPTIONS_TABLE_CHOICE,
+	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
+	  .choices = options_table_bidi_direction_list,
+	  .default_num = 0,
+	  .text = "How a line laid out by tmux whose application has not set "
+		  "its direction takes one: from its first strong character "
+		  "('first-strong') or from most of its words ('dominant')."
+	},
+
+	{ .name = "bidi-fields",
+	  .type = OPTIONS_TABLE_CHOICE,
+	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
+	  .choices = options_table_bidi_fields_list,
+	  .default_num = 0,
+	  .text = "Whether text between quotes in a line laid out by tmux is "
+		  "laid out as a paragraph of its own ('quotes') or not "
+		  "('off')."
 	},
 
 	{ .name = "bidi-layout",
