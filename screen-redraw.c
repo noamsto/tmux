@@ -1415,6 +1415,7 @@ redraw_draw_pane_span(struct redraw_draw_ctx *dctx,
 	style_ctx.defaults = &defaults;
 	style_ctx.palette = &wp->palette;
 	style_ctx.hyperlinks = s->hyperlinks;
+	style_ctx.bidi = bidi_pane_flags(wp, s);
 
 	px = span->data.p.px + (x - dctx->side_left - span->x);
 	py = span->data.p.py;
