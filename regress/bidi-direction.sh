@@ -111,6 +111,8 @@ EZA_SHOWN=".rw-r--r--@ 454k noams  5 Jul 21:21 'png.48.21.22 העשב 2026-07-05
 QUOTES='don\047t ״קובץ.png״ ok \042קובץ.png\042'
 QUOTES_OFF='don'"'"'t ץבוק״.png״ ok "ץבוק.png"'
 QUOTES_ON='don'"'"'t ״png.ץבוק״ ok "png.ץבוק"'
+EMPTY='echo \047\047 \047שלום עולם\047'
+EMPTY_ON="echo '' 'םלוע םולש'"
 TABLE='│ Word ו-iCloud מחזיקים │ abc │'
 TABLE_LTR='│ Word ו-iCloud םיקיזחמ │ abc │'
 TABLE_RTL='│ םיקיזחמ iCloud-ו Word │ abc │'
@@ -127,14 +129,16 @@ check "off: table" first-strong off "$TABLE" "$TABLE_LTR"
 # 2. Both on: a line (or cell) is RTL when most of its words are, so Hebrew
 #    sentences starting with English words are RTL; English and a code line
 #    with a Hebrew comment (a tie, which goes to the first strong word) stay
-#    LTR; quoted text is laid out on its own, the quotes at its edges, and an
-#    apostrophe or a gershayim inside a word is not a quote.
+#    LTR; quoted text is laid out on its own, the quotes at its edges, an
+#    empty pair of quotes is not a field, and an apostrophe or a gershayim
+#    inside a word is not a quote.
 check "on: pages" dominant quotes "$PAGES" "$PAGES_RTL"
 check "on: marks" dominant quotes "$MARKS" "$MARKS_RTL"
 check "on: english" dominant quotes "$ENGLISH" "$ENGLISH"
 check "on: code" dominant quotes "$CODE" "$CODE_LTR"
 check "on: eza" dominant quotes "$EZA" "$EZA_SHOWN"
 check "on: quotes" dominant quotes "$QUOTES" "$QUOTES_ON"
+check "on: empty quotes" dominant quotes "$EMPTY" "$EMPTY_ON"
 check "on: table" dominant quotes "$TABLE" "$TABLE_RTL"
 
 # 3. Each option alone.

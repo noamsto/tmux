@@ -142,11 +142,20 @@ bidi_is_border(int wc)
 	return (1);
 }
 
-/* Is this a quote that can start or end a field? */
-static int
-bidi_is_quote(int wc)
+/* Return which quote (1 to BIDI_QUOTES) this can start or end a field, or 0. */
+#define BIDI_QUOTES 3
+static u_int
+bidi_quote(int wc)
 {
-	return (wc == '\'' || wc == '"' || wc == 0x05f4);	/* gershayim */
+	switch (wc) {
+	case '\'':
+		return (1);
+	case '"':
+		return (2);
+	case 0x05f4:	/* gershayim */
+		return (3);
+	}
+	return (0);
 }
 
 /*
@@ -213,14 +222,21 @@ bidi_is_word(struct bidi_text *bt, FriBidiCharType *types, u_int i)
  * field. A quote opens a field after a character that is not a letter or
  * number (so not an apostrophe or a geresh) and is closed by the next same
  * quote before one, with no border between them.
+ *
+ * Whether a quote closes does not depend on where the field opened, so once
+ * a quote finds no closer, stop[] records where its search ended and later
+ * quotes of the same kind before there are not searched again.
  */
 static u_int
 bidi_field(struct bidi_text *bt, FriBidiCharType *types, u_int i, int flags,
-    FriBidiParType *dir)
+    u_int *stop, FriBidiParType *dir)
 {
-	u_int	j, k, depth = 0;
+	u_int	q, j, k, depth = 0;
 
-	if (bt->col[i] == UINT_MAX || !bidi_is_quote(bt->str[i]))
+	if (bt->col[i] == UINT_MAX)
+		return (0);
+	q = bidi_quote(bt->str[i]);
+	if (q == 0 || i < stop[q])
 		return (0);
 	for (k = i; k != 0 && bt->col[k - 1] == UINT_MAX; k--)
 		/* nothing */;
@@ -231,7 +247,7 @@ bidi_field(struct bidi_text *bt, FriBidiCharType *types, u_int i, int flags,
 		if (bt->col[j] == UINT_MAX)
 			continue;
 		if (bidi_is_border(bt->str[j]))
-			return (0);
+			break;
 		if (bt->str[j] != bt->str[i])
 			continue;
 		for (k = j + 1; k < bt->n && bt->col[k] == UINT_MAX; k++)
@@ -239,8 +255,10 @@ bidi_field(struct bidi_text *bt, FriBidiCharType *types, u_int i, int flags,
 		if (!bidi_is_word(bt, types, k))
 			break;
 	}
-	if (j == bt->n || j == i + 1)
+	if (j == bt->n || bt->str[j] != bt->str[i]) {
+		stop[q] = j;
 		return (0);
+	}
 
 	*dir = FRIBIDI_PAR_ON;
 	for (k = i + 1; k < j; k++) {
@@ -271,12 +289,12 @@ bidi_fields(struct bidi_text *bt, int flags)
 	struct bidi_text	 out = { 0 };
 	FriBidiCharType		*types;
 	FriBidiParType		 dir;
-	u_int			 i, j;
+	u_int			 i, j, stop[BIDI_QUOTES + 1] = { 0 };
 
 	types = xcalloc(bt->n, sizeof *types);
 	fribidi_get_bidi_types(bt->str, bt->n, types);
 	for (i = 0; i < bt->n; i++) {
-		j = bidi_field(bt, types, i, flags, &dir);
+		j = bidi_field(bt, types, i, flags, stop, &dir);
 		bidi_add(&out, bt->str[i], bt->col[i]);
 		if (j == 0)
 			continue;
