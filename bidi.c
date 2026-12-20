@@ -34,6 +34,8 @@
  * is shaped into presentation forms. Each pane row is one paragraph, except
  * that box-drawing borders stay at their columns and the text between them is
  * a paragraph of its own, so an RTL table row keeps its columns in place.
+ * With bidi-fields, text between quotes is also laid out as a paragraph of
+ * its own, in its own direction.
  */
 
 #ifdef HAVE_FRIBIDI
@@ -62,6 +64,10 @@ window_pane_bidi(struct window_pane *wp, struct screen *s)
 	 * by default) for a line without a strong character.
 	 */
 	flags = BIDI_LAYOUT;
+	if (options_get_number(wp->options, "bidi-direction") == 1)
+		flags |= BIDI_DOMINANT;
+	if (options_get_number(wp->options, "bidi-fields") == 1)
+		flags |= BIDI_FIELDS;
 	if (mode & MODE_BIDI_RTL)
 		flags |= BIDI_RTL;
 	if ((mode & MODE_BIDI_AUTO) || (~mode & MODE_BIDI))
@@ -134,6 +140,178 @@ bidi_is_border(int wc)
 		return (0);
 	}
 	return (1);
+}
+
+/* Return which quote (1 to BIDI_QUOTES) this can start or end a field, or 0. */
+#define BIDI_QUOTES 3
+static u_int
+bidi_quote(int wc)
+{
+	switch (wc) {
+	case '\'':
+		return (1);
+	case '"':
+		return (2);
+	case 0x05f4:	/* gershayim */
+		return (3);
+	}
+	return (0);
+}
+
+/*
+ * Return the direction of most of the strong words outside isolates: a word
+ * runs between spaces and has the direction of its first strong character
+ * (so a word quoted with gershayim, which are R, votes RTL). A tie goes to
+ * the first strong word and no strong word gives FRIBIDI_PAR_ON.
+ */
+static FriBidiParType
+bidi_dominant(const FriBidiCharType *types, u_int n)
+{
+	FriBidiParType	first = FRIBIDI_PAR_ON, dir;
+	u_int		i, depth = 0, rtl = 0, ltr = 0;
+	int		counted = 0;
+
+	for (i = 0; i < n; i++) {
+		if (types[i] == FRIBIDI_TYPE_PDI) {
+			if (depth != 0)
+				depth--;
+			continue;
+		}
+		if (FRIBIDI_IS_ISOLATE(types[i])) {
+			depth++;
+			continue;
+		}
+		if (depth != 0)
+			continue;
+		if (FRIBIDI_IS_SPACE(types[i])) {
+			counted = 0;
+			continue;
+		}
+		if (counted || !FRIBIDI_IS_STRONG(types[i]))
+			continue;
+		counted = 1;
+		if (FRIBIDI_IS_RTL(types[i])) {
+			dir = FRIBIDI_PAR_RTL;
+			rtl++;
+		} else {
+			dir = FRIBIDI_PAR_LTR;
+			ltr++;
+		}
+		if (first == FRIBIDI_PAR_ON)
+			first = dir;
+	}
+	if (rtl > ltr)
+		return (FRIBIDI_PAR_RTL);
+	if (ltr > rtl)
+		return (FRIBIDI_PAR_LTR);
+	return (first);
+}
+
+/* Is character i, which may be outside the line, a letter or a number? */
+static int
+bidi_is_word(struct bidi_text *bt, FriBidiCharType *types, u_int i)
+{
+	return (i < bt->n &&
+	    (FRIBIDI_IS_LETTER(types[i]) || FRIBIDI_IS_NUMBER(types[i])));
+}
+
+/*
+ * If character i opens a quoted field, return the index of its closing quote
+ * and set *dir to the field's direction, or to FRIBIDI_PAR_ON if the quotes
+ * hold no strong character or unbalanced isolates. Return 0 if there is no
+ * field. A quote opens a field after a character that is not a letter or
+ * number (so not an apostrophe or a geresh) and is closed by the next same
+ * quote before one, with no border between them.
+ *
+ * Whether a quote closes does not depend on where the field opened, so once
+ * a quote finds no closer, stop[] records where its search ended and later
+ * quotes of the same kind before there are not searched again.
+ */
+static u_int
+bidi_field(struct bidi_text *bt, FriBidiCharType *types, u_int i, int flags,
+    u_int *stop, FriBidiParType *dir)
+{
+	u_int	q, j, k, depth = 0;
+
+	if (bt->col[i] == UINT_MAX)
+		return (0);
+	q = bidi_quote(bt->str[i]);
+	if (q == 0 || i < stop[q])
+		return (0);
+	for (k = i; k != 0 && bt->col[k - 1] == UINT_MAX; k--)
+		/* nothing */;
+	if (k != 0 && bidi_is_word(bt, types, k - 1))
+		return (0);
+
+	for (j = i + 1; j < bt->n; j++) {
+		if (bt->col[j] == UINT_MAX)
+			continue;
+		if (bidi_is_border(bt->str[j]))
+			break;
+		if (bt->str[j] != bt->str[i])
+			continue;
+		for (k = j + 1; k < bt->n && bt->col[k] == UINT_MAX; k++)
+			/* nothing */;
+		if (!bidi_is_word(bt, types, k))
+			break;
+	}
+	if (j == bt->n || bt->str[j] != bt->str[i]) {
+		stop[q] = j;
+		return (0);
+	}
+
+	*dir = FRIBIDI_PAR_ON;
+	for (k = i + 1; k < j; k++) {
+		if (types[k] == FRIBIDI_TYPE_PDI) {
+			if (depth == 0)
+				return (j);
+			depth--;
+		} else if (FRIBIDI_IS_ISOLATE(types[k]))
+			depth++;
+	}
+	if (depth != 0)
+		return (j);
+	if (flags & BIDI_DOMINANT)
+		*dir = bidi_dominant(types + i + 1, j - i - 1);
+	else
+		*dir = fribidi_get_par_direction(types + i + 1, j - i - 1);
+	return (j);
+}
+
+/*
+ * Make each quoted field of a line an isolate in its own direction, so it is
+ * laid out as a paragraph of its own; the quotes stay outside it, at its
+ * edges.
+ */
+static void
+bidi_fields(struct bidi_text *bt, int flags)
+{
+	struct bidi_text	 out = { 0 };
+	FriBidiCharType		*types;
+	FriBidiParType		 dir;
+	u_int			 i, j, stop[BIDI_QUOTES + 1] = { 0 };
+
+	types = xcalloc(bt->n, sizeof *types);
+	fribidi_get_bidi_types(bt->str, bt->n, types);
+	for (i = 0; i < bt->n; i++) {
+		j = bidi_field(bt, types, i, flags, stop, &dir);
+		bidi_add(&out, bt->str[i], bt->col[i]);
+		if (j == 0)
+			continue;
+		if (dir != FRIBIDI_PAR_ON) {
+			bidi_add(&out, (dir == FRIBIDI_PAR_RTL) ?
+			    0x2067 : 0x2066, UINT_MAX);	/* RLI, LRI */
+		}
+		for (i++; i < j; i++)
+			bidi_add(&out, bt->str[i], bt->col[i]);
+		if (dir != FRIBIDI_PAR_ON)
+			bidi_add(&out, 0x2069, UINT_MAX);	/* PDI */
+		bidi_add(&out, bt->str[j], bt->col[j]);
+	}
+	free(types);
+	free(bt->str);
+	free(bt->col);
+	*bt = out;
 }
 
 /*
@@ -240,27 +418,35 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
 				bidi_add(&bt, wc, UINT_MAX);
 		}
 	}
+	if (flags & BIDI_FIELDS)
+		bidi_fields(&bt, flags);
 	str = bt.str;
 	col = bt.col;
 	n = bt.n;
 
 	/*
 	 * The direction is the application's, or with autodetection that of
-	 * the first strong character of the line; each cell then takes that of
-	 * its own first strong character, or the line's if it has none.
+	 * the first strong character of the line (or of most of its words with
+	 * BIDI_DOMINANT); each cell then takes its own the same way, or the
+	 * line's if it has no strong character.
 	 */
 	base = (flags & BIDI_RTL) ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
+	types = NULL;
 	if (flags & BIDI_AUTO) {
 		types = xcalloc(n, sizeof *types);
 		fribidi_get_bidi_types(str, n, types);
-		dir = fribidi_get_par_direction(types, n);
-		free(types);
+		if (flags & BIDI_DOMINANT)
+			dir = bidi_dominant(types, n);
+		else
+			dir = fribidi_get_par_direction(types, n);
 		if (dir != FRIBIDI_PAR_ON)
 			base = dir;
-		if (base == FRIBIDI_PAR_RTL)
-			base = FRIBIDI_PAR_WRTL;
-		else
-			base = FRIBIDI_PAR_WLTR;
+		if (~flags & BIDI_DOMINANT) {
+			if (base == FRIBIDI_PAR_RTL)
+				base = FRIBIDI_PAR_WRTL;
+			else
+				base = FRIBIDI_PAR_WLTR;
+		}
 	}
 
 	/* Borders stay at their columns; each run between them is laid out. */
@@ -269,7 +455,13 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
 		if (i < n && (col[i] == UINT_MAX || !bidi_is_border(str[i])))
 			continue;
 		if (i > a) {
-			bidi_layout_run(str + a, col + a, i - a, base, width,
+			dir = base;
+			if ((flags & BIDI_AUTO) && (flags & BIDI_DOMINANT)) {
+				dir = bidi_dominant(types + a, i - a);
+				if (dir == FRIBIDI_PAR_ON)
+					dir = base;
+			}
+			bidi_layout_run(str + a, col + a, i - a, dir, width,
 			    bl, &v);
 		}
 		if (i < n) {
@@ -279,6 +471,7 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
 		a = i + 1;
 	}
 
+	free(types);
 	free(width);
 	free(col);
 	free(str);
