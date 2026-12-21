@@ -1151,6 +1151,18 @@ format_cb_pane_bg(struct format_tree *ft)
 	return (xstrdup(colour_tostring(gc.bg)));
 }
 
+/* Callback for pane_bidi_layout. */
+static void *
+format_cb_pane_bidi_layout(struct format_tree *ft)
+{
+	if (ft->wp != NULL) {
+		if (bidi_pane_flags(ft->wp, ft->wp->screen) != 0)
+			return (xstrdup("1"));
+		return (xstrdup("0"));
+	}
+	return (NULL);
+}
+
 /* Callback for session_group_list. */
 static void *
 format_cb_session_group_list(struct format_tree *ft)
@@ -2243,6 +2255,7 @@ format_cb_pane_private_modes(struct format_tree *ft)
 		{ MODE_BRACKETPASTE,	2004 },	/* bracketed paste */
 		{ MODE_SYNC,		2026 },	/* synchronized output */
 		{ MODE_THEME_UPDATES,	2031 },	/* theme update notifications */
+		{ MODE_BIDI_AUTO,	2501 },	/* bidi auto-detect */
 	};
 	int	 mode;
 	char	*value = NULL, *tmp;
@@ -3939,6 +3952,9 @@ static const struct format_table_entry format_table[] = {
 	},
 	{ "pane_bg", FORMAT_TABLE_STRING,
 	  format_cb_pane_bg
+	},
+	{ "pane_bidi_layout", FORMAT_TABLE_STRING,
+	  format_cb_pane_bidi_layout
 	},
 	{ "pane_bottom", FORMAT_TABLE_STRING,
 	  format_cb_pane_bottom

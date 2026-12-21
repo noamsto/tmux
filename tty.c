@@ -70,6 +70,8 @@ static void	tty_redraw_region(struct tty *, const struct tty_ctx *);
 static void	tty_emulate_repeat(struct tty *, enum tty_code_code,
 		    enum tty_code_code, u_int);
 static void	tty_draw_pane(struct tty *, const struct tty_ctx *, u_int);
+static int	tty_bidi_redraw(struct tty *, const struct tty_ctx *, u_int,
+		    u_int);
 
 #define tty_use_margin(tty) \
 	(tty->term->flags & TERM_DECSLRM)
@@ -88,7 +90,7 @@ static void	tty_draw_pane(struct tty *, const struct tty_ctx *, u_int);
 	"\033_Gi=31,s=1,v=1,a=q,t=d,f=24,o=z;eJxjYGAAAAADAAE=\033\\"
 
 static struct tty_style_ctx tty_default_style_ctx = {
-	&grid_default_cell, NULL, 0, NULL
+	&grid_default_cell, NULL, 0, NULL, 0
 };
 
 void
@@ -421,6 +423,12 @@ tty_start_tty(struct tty *tty)
 			tty_putcode(tty, TTYC_CLEAR);
 	}
 	tty_putcode(tty, TTYC_SMKX);
+	if (tty_has_bidi(tty)) {
+		/* Ask for the bidi mode first, so it can be put back on exit. */
+		if (~tty->flags & TTY_HAVEBIDI)
+			tty_puts(tty, "\033[8$p");
+		tty_putcode(tty, TTYC_DSBIDI);
+	}
 
 	if (tty_acs_needed(tty))
 		log_debug("%s: using capabilities for ACS", c->name);
@@ -478,6 +486,10 @@ tty_send_requests(struct tty *tty)
 		tty_puts(tty, "\033[?2026$p");
 	if (~flags & TTY_HAVEPROGRAMSTATUS)
 		tty_puts(tty, "\033]7501;?\033\\");
+#ifdef HAVE_FRIBIDI
+	if (~flags & TTY_HAVEBIDI)
+		tty_puts(tty, "\033[8$p");
+#endif
 
 #ifdef ENABLE_IMAGES
 	if (tty_term_flag(term, TTYC_XT) && (~flags & TTY_HAVEKITTYGRAPHICS))
@@ -599,6 +611,14 @@ tty_stop_tty(struct tty *tty)
 
 	if (tty_use_margin(tty))
 		tty_raw(tty, tty_term_string(tty->term, TTYC_DSMG));
+
+	/*
+	 * Put a terminal that was in implicit bidi mode back in it, on the
+	 * screen where it was asked.
+	 */
+	if (tty_has_bidi(tty) && tty->bidi_reply == 1)
+		tty_raw(tty, tty_term_string(tty->term, TTYC_ENBIDI));
+
 	if (options_get_number(global_options, "clear-on-attach"))
 		tty_raw(tty, tty_term_string(tty->term, TTYC_RMCUP));
 	else
@@ -671,6 +691,23 @@ tty_update_features(struct tty *tty)
 		tty_invalidate(tty);
 	}
 }
+
+/* Does this client lay out panes that use bidi? */
+#ifdef HAVE_FRIBIDI
+int
+tty_has_bidi(struct tty *tty)
+{
+	if (tty->term == NULL || (~tty->client->flags & CLIENT_UTF8))
+		return (0);
+	return (tty_term_has(tty->term, TTYC_DSBIDI));
+}
+#else
+int
+tty_has_bidi(__unused struct tty *tty)
+{
+	return (0);
+}
+#endif
 
 void
 tty_raw(struct tty *tty, const char *s)
@@ -1248,7 +1285,9 @@ tty_redraw_region(struct tty *tty, const struct tty_ctx *ctx)
 	 * If region is large, schedule a redraw. In most cases this is likely
 	 * to be followed by some more scrolling.
 	 */
-	if (tty_large_region(tty, ctx) || ctx->flags & TTY_CTX_PANE_OBSCURED) {
+	if (tty_large_region(tty, ctx) ||
+	    (ctx->flags & TTY_CTX_PANE_OBSCURED) ||
+	    tty_bidi_redraw(tty, ctx, 0, 0)) {
 		log_debug("%s: %s large region redraw", __func__, c->name);
 		ctx->redraw_cb(ctx, ctx->orupper, ctx->orlower - ctx->orupper + 1);
 		return;
@@ -1566,10 +1605,30 @@ tty_draw_pane(struct tty *tty, const struct tty_ctx *ctx, u_int py)
 		tty_draw_line(tty, s, i, py, rx, x, ry, &ctx->style_ctx);
 }
 
+/*
+ * A pane laid out for this client does not match the screen column for column,
+ * so changed lines are redrawn (as damage, through the scene) instead of
+ * written. Returns 1 if the pane is laid out; ny 0 only checks.
+ */
+static int
+tty_bidi_redraw(struct tty *tty, const struct tty_ctx *ctx, u_int py, u_int ny)
+{
+	if (ctx->style_ctx.bidi == 0 ||
+	    ctx->redraw_cb == NULL ||
+	    !tty_has_bidi(tty))
+		return (0);
+	if (ny != 0)
+		ctx->redraw_cb(ctx, py, ny);
+	return (1);
+}
+
 void
 tty_cmd_redrawline(struct tty *tty, const struct tty_ctx *ctx)
 {
 	u_int			 i, x, rx, ry;
+
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
 
 	if (tty_clamp_line(tty, ctx, ctx->ocx, ctx->ocy, ctx->n,
 	    &i, &x, &rx, &ry))
@@ -1688,6 +1747,8 @@ tty_write(void (*cmdfn)(struct tty *, const struct tty_ctx *),
 void
 tty_cmd_insertcharacter(struct tty *tty, const struct tty_ctx *ctx)
 {
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
 	    !tty_full_width(tty, ctx) ||
 	    tty_fake_bce(tty, &ctx->defaults, ctx->bg) ||
@@ -1707,6 +1768,8 @@ tty_cmd_insertcharacter(struct tty *tty, const struct tty_ctx *ctx)
 void
 tty_cmd_deletecharacter(struct tty *tty, const struct tty_ctx *ctx)
 {
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
 	    !tty_full_width(tty, ctx) ||
 	    tty_fake_bce(tty, &ctx->defaults, ctx->bg) ||
@@ -1726,6 +1789,8 @@ tty_cmd_deletecharacter(struct tty *tty, const struct tty_ctx *ctx)
 void
 tty_cmd_clearcharacter(struct tty *tty, const struct tty_ctx *ctx)
 {
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
 	tty_clear_pane_line(tty, ctx, ctx->ocy, ctx->ocx, ctx->n, ctx->bg);
 }
 
@@ -1733,6 +1798,7 @@ void
 tty_cmd_insertline(struct tty *tty, const struct tty_ctx *ctx)
 {
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
+	    tty_bidi_redraw(tty, ctx, 0, 0) ||
 	    !tty_full_width(tty, ctx) ||
 	    tty_fake_bce(tty, &ctx->defaults, ctx->bg) ||
 	    !tty_term_has(tty->term, TTYC_CSR) ||
@@ -1757,6 +1823,7 @@ void
 tty_cmd_deleteline(struct tty *tty, const struct tty_ctx *ctx)
 {
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
+	    tty_bidi_redraw(tty, ctx, 0, 0) ||
 	    !tty_full_width(tty, ctx) ||
 	    tty_fake_bce(tty, &ctx->defaults, ctx->bg) ||
 	    !tty_term_has(tty->term, TTYC_CSR) ||
@@ -1780,6 +1847,8 @@ tty_cmd_deleteline(struct tty *tty, const struct tty_ctx *ctx)
 void
 tty_cmd_clearline(struct tty *tty, const struct tty_ctx *ctx)
 {
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
 	tty_clear_pane_line(tty, ctx, ctx->ocy, 0, ctx->sx, ctx->bg);
 }
 
@@ -1788,12 +1857,16 @@ tty_cmd_clearendofline(struct tty *tty, const struct tty_ctx *ctx)
 {
 	u_int	nx = ctx->sx - ctx->ocx;
 
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
 	tty_clear_pane_line(tty, ctx, ctx->ocy, ctx->ocx, nx, ctx->bg);
 }
 
 void
 tty_cmd_clearstartofline(struct tty *tty, const struct tty_ctx *ctx)
 {
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
 	tty_clear_pane_line(tty, ctx, ctx->ocy, 0, ctx->ocx + 1, ctx->bg);
 }
 
@@ -1804,6 +1877,7 @@ tty_cmd_reverseindex(struct tty *tty, const struct tty_ctx *ctx)
 		return;
 
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
+	    tty_bidi_redraw(tty, ctx, 0, 0) ||
 	    (!tty_full_width(tty, ctx) && !tty_use_margin(tty)) ||
 	    tty_fake_bce(tty, &ctx->defaults, 8) ||
 	    !tty_term_has(tty->term, TTYC_CSR) ||
@@ -1840,6 +1914,7 @@ tty_cmd_linefeed(struct tty *tty, const struct tty_ctx *ctx)
 		return;
 
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
+	    tty_bidi_redraw(tty, ctx, 0, 0) ||
 	    (!tty_full_width(tty, ctx) && !tty_use_margin(tty)) ||
 	    tty_fake_bce(tty, &ctx->defaults, 8) ||
 	    !tty_term_has(tty->term, TTYC_CSR) ||
@@ -1884,6 +1959,7 @@ tty_cmd_scrollup(struct tty *tty, const struct tty_ctx *ctx)
 	u_int			 i;
 
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
+	    tty_bidi_redraw(tty, ctx, 0, 0) ||
 	    (!tty_full_width(tty, ctx) && !tty_use_margin(tty)) ||
 	    tty_fake_bce(tty, &ctx->defaults, 8) ||
 	    !tty_term_has(tty->term, TTYC_CSR) ||
@@ -1926,6 +2002,7 @@ tty_cmd_scrolldown(struct tty *tty, const struct tty_ctx *ctx)
 	u_int		 i;
 
 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
+	    tty_bidi_redraw(tty, ctx, 0, 0) ||
 	    (!tty_full_width(tty, ctx) && !tty_use_margin(tty)) ||
 	    tty_fake_bce(tty, &ctx->defaults, 8) ||
 	    !tty_term_has(tty->term, TTYC_CSR) ||
@@ -1962,6 +2039,8 @@ tty_cmd_clearendofscreen(struct tty *tty, const struct tty_ctx *ctx)
 {
 	u_int	px, py, nx, ny;
 
+	if (tty_bidi_redraw(tty, ctx, 0, ctx->sy))
+		return;
 	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
 
 	tty_region_pane(tty, ctx, 0, ctx->sy - 1);
@@ -1986,6 +2065,8 @@ tty_cmd_clearstartofscreen(struct tty *tty, const struct tty_ctx *ctx)
 {
 	u_int	px, py, nx, ny;
 
+	if (tty_bidi_redraw(tty, ctx, 0, ctx->sy))
+		return;
 	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
 
 	tty_region_pane(tty, ctx, 0, ctx->sy - 1);
@@ -2010,6 +2091,8 @@ tty_cmd_clearscreen(struct tty *tty, const struct tty_ctx *ctx)
 {
 	u_int	px, py, nx, ny;
 
+	if (tty_bidi_redraw(tty, ctx, 0, ctx->sy))
+		return;
 	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
 
 	tty_region_pane(tty, ctx, 0, ctx->sy - 1);
@@ -2028,6 +2111,8 @@ tty_cmd_alignmenttest(struct tty *tty, const struct tty_ctx *ctx)
 {
 	u_int		 i, j;
 
+	if (tty_bidi_redraw(tty, ctx, 0, ctx->sy))
+		return;
 	if (ctx->flags & TTY_CTX_WINDOW_BIGGER) {
 		ctx->redraw_cb(ctx, 0, ctx->sy);
 		return;
@@ -2048,6 +2133,8 @@ tty_cmd_alignmenttest(struct tty *tty, const struct tty_ctx *ctx)
 void
 tty_cmd_cell(struct tty *tty, const struct tty_ctx *ctx)
 {
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
 	if (!tty_is_visible(tty, ctx, ctx->ocx, ctx->ocy, 1, 1))
 		return;
 
@@ -2073,6 +2160,8 @@ tty_cmd_cells(struct tty *tty, const struct tty_ctx *ctx)
 	const char		*cp = ctx->data.data;
 	size_t			 n = ctx->data.size;
 
+	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
+		return;
 	if (!tty_is_visible(tty, ctx, ctx->ocx, ctx->ocy, n, 1))
 		return;
 

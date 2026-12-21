@@ -759,6 +759,7 @@ cmd_mouse_at(struct window_pane *wp, struct mouse_event *m, u_int *xp,
     u_int *yp, int last)
 {
 	u_int	x, y;
+	int	bidi;
 
 	if (last) {
 		x = m->lx + m->ox;
@@ -779,10 +780,18 @@ cmd_mouse_at(struct window_pane *wp, struct mouse_event *m, u_int *xp,
 	if ((int)y < wp->yoff || (int)y >= wp->yoff + (int)wp->sy)
 		return (-1);
 
+	x -= wp->xoff;
+	y -= wp->yoff;
+
+	/* A laid out line was clicked at a visual column. */
+	bidi = bidi_pane_flags(wp, wp->screen);
+	if (m->bidi && bidi != 0)
+		x = bidi_to_logical(wp->screen, y, bidi, x);
+
 	if (xp != NULL)
-		*xp = x - wp->xoff;
+		*xp = x;
 	if (yp != NULL)
-		*yp = y - wp->yoff;
+		*yp = y;
 	return (0);
 }
 

@@ -5331,6 +5331,15 @@ Supports 256 colours with the SGR escape sequences.
 .It appesc
 Supports application escape key mode, where the Escape key sends a sequence
 that cannot be mistaken for the start of another key.
+.It bidi
+Supports the bidi mode (BDSM, mode 8) reset to explicit, where text is shown
+in the order it is written.
+.Nm
+then lays out the bidirectional text of panes itself, as set by the
+.Ic bidi\-layout
+option.
+This is added if the terminal answers a mode query for mode 8 with set, reset
+or permanently reset.
 .It clipboard
 Allows setting the system clipboard.
 .It ccolour
@@ -6718,6 +6727,30 @@ The alternate screen feature preserves the contents of the window when an
 interactive application starts and restores it on exit, so that any output
 visible before the application starts reappears unchanged after it exits.
 .Pp
+.It Xo Ic bidi\-layout
+.Op Cm off | on | app
+.Xc
+Whether
+.Nm
+lays out bidirectional text in the pane for clients whose terminal has the
+.Ic bidi
+feature.
+If set to
+.Cm app ,
+only when the application has set the bidi mode (BDSM, mode 8); if
+.Cm on ,
+always.
+Each line is laid out with FriBidi as one paragraph, or one for each cell
+between box-drawing borders, and written to the terminal in visual order.
+If the application has not set the bidi mode or has set mode 2501, the
+direction of a line comes from its first strong character, otherwise from the
+direction set by SCP.
+The default is
+.Cm app .
+This option has no effect unless
+.Nm
+is built with FriBidi.
+.Pp
 .It Ic cursor\-colour Ar colour
 Set the colour of the cursor.
 .Pp
@@ -7850,6 +7883,7 @@ The following variables are available, where appropriate:
 .It Li "pane_at_right" Ta "" Ta "1 if pane is at the right of window"
 .It Li "pane_at_top" Ta "" Ta "1 if pane is at the top of window"
 .It Li "pane_bg" Ta "" Ta "Pane background colour"
+.It Li "pane_bidi_layout" Ta "" Ta "1 if pane is laid out for terminals with bidi"
 .It Li "pane_bottom" Ta "" Ta "Bottom of pane"
 .It Li "pane_command_duration" Ta "" Ta "Current or most recent OSC 133 command duration in seconds"
 .It Li "pane_command_end_time" Ta "" Ta "Time most recent OSC 133 command ended"

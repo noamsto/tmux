@@ -469,6 +469,7 @@ enum {
 	/* Terminal replies, handled in tty-keys.c and never fired. */
 	KEYC_REPORT_CLIPBOARD,
 	KEYC_REPORT_SYNC,
+	KEYC_REPORT_BIDI,
 	KEYC_REPORT_KITTY_GRAPHICS,
 	KEYC_REPORT_DA,
 	KEYC_REPORT_DA2,
@@ -530,6 +531,7 @@ enum tty_code_code {
 	TTYC_DIM,
 	TTYC_DL,
 	TTYC_DL1,
+	TTYC_DSBIDI,
 	TTYC_DSBP,
 	TTYC_DSEKS,
 	TTYC_DSESC,
@@ -541,6 +543,7 @@ enum tty_code_code {
 	TTYC_EL,
 	TTYC_EL1,
 	TTYC_ENACS,
+	TTYC_ENBIDI,
 	TTYC_ENBP,
 	TTYC_ENEKS,
 	TTYC_ENESC,
@@ -769,12 +772,16 @@ enum tty_code_code {
 #define MODE_KEYS_EXTENDED_2 0x40000
 #define MODE_THEME_UPDATES 0x80000
 #define MODE_SYNC 0x100000
+#define MODE_BIDI 0x200000
+#define MODE_BIDI_AUTO 0x400000
+#define MODE_BIDI_RTL 0x800000
 
 #define ALL_MODES 0xffffff
 #define ALL_MOUSE_MODES (MODE_MOUSE_STANDARD|MODE_MOUSE_BUTTON|MODE_MOUSE_ALL)
 #define MOTION_MOUSE_MODES (MODE_MOUSE_BUTTON|MODE_MOUSE_ALL)
 #define CURSOR_MODES (MODE_CURSOR|MODE_CURSOR_BLINKING|MODE_CURSOR_VERY_VISIBLE)
 #define EXTENDED_KEY_MODES (MODE_KEYS_EXTENDED|MODE_KEYS_EXTENDED_2)
+#define BIDI_MODES (MODE_BIDI|MODE_BIDI_AUTO|MODE_BIDI_RTL)
 
 /* Mouse protocol constants. */
 #define MOUSE_PARAM_MAX 0xff
@@ -1188,6 +1195,7 @@ struct screen {
 	struct grid			*saved_grid;
 	struct grid_cell		 saved_cell;
 	int				 saved_flags;
+	int				 saved_bidi;
 
 	bitstr_t			*tabs;
 	struct screen_sel		*sel;
@@ -1853,6 +1861,8 @@ struct mouse_event {
 
 	u_int		sgr_type;
 	u_int		sgr_b;
+
+	int		bidi;
 };
 
 /* Key delivery state. */
@@ -1921,7 +1931,13 @@ struct tty_style_ctx {
 	struct colour_palette	*palette;
 	u_int			 dim;
 	struct hyperlinks	*hyperlinks;
+	int			 bidi;
 };
+
+/* Bidi layout of a pane screen, from bidi_pane_flags. */
+#define BIDI_LAYOUT 0x1
+#define BIDI_RTL 0x2
+#define BIDI_AUTO 0x4
 
 /* Maximum reported terminal size. */
 #define CLIENT_MAX_TERM_SIZE 10000
@@ -1960,6 +1976,8 @@ struct tty {
 	u_int		 rleft;
 	u_int		 rright;
 
+	int		 bidi_reply;
+
 	struct event	 event_in;
 	struct evbuffer	*in;
 	struct event	 event_out;
@@ -1997,13 +2015,15 @@ struct tty {
 #define TTY_GRACE 0x100000
 #define TTY_NOBACKOFF 0x200000
 #define TTY_HAVEPROGRAMSTATUS 0x400000
+#define TTY_HAVEBIDI 0x800000
 #define TTY_ALL_REQUEST_FLAGS \
 	(TTY_HAVEDA| \
 	 TTY_HAVEDA2| \
 	 TTY_HAVEXDA| \
 	 TTY_HAVESYNC| \
 	 TTY_HAVEKITTYGRAPHICS| \
-	 TTY_HAVEPROGRAMSTATUS)
+	 TTY_HAVEPROGRAMSTATUS| \
+	 TTY_HAVEBIDI)
 	int		 flags;
 
 	struct tty_term	*term;
@@ -3127,6 +3147,12 @@ void	environ_push(struct environ *);
 void printflike(2, 3) environ_log(struct environ *, const char *, ...);
 struct environ *environ_for_session(struct session *, int);
 
+/* bidi.c */
+int	 bidi_pane_flags(struct window_pane *, struct screen *);
+struct grid *bidi_get_line(struct screen *, u_int, int);
+u_int	 bidi_to_visual(struct screen *, u_int, int, u_int);
+u_int	 bidi_to_logical(struct screen *, u_int, int, u_int);
+
 /* tty-draw.c */
 void	tty_draw_line(struct tty *, struct screen *, u_int, u_int, u_int,
 	    u_int, u_int, const struct tty_style_ctx *);
@@ -3187,6 +3213,7 @@ int	tty_open(struct tty *, char **);
 void	tty_close(struct tty *);
 void	tty_free(struct tty *);
 void	tty_update_features(struct tty *);
+int	tty_has_bidi(struct tty *);
 void	tty_set_selection(struct tty *, const char *, const char *, size_t);
 void	tty_write(void (*)(struct tty *, const struct tty_ctx *),
 	    struct tty_ctx *);

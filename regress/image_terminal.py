@@ -96,7 +96,8 @@ class Terminal:
 
     def csi(self, params, command):
         """Apply cursor movement and erases; ignore terminal mode controls."""
-        if params.startswith((b'?', b'>', b'=')) or b' ' in params:
+        if (params.startswith((b'?', b'>', b'=')) or
+                re.search(rb'[ -/]', params)):
             return
         args = [int(p or b'0') for p in params.split(b';')]
         n = args[0] or 1
