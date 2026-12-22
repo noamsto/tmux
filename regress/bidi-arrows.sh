@@ -40,7 +40,7 @@ SHOWN='םולש'
 #   The command for a pane that writes the string and then saves what it is
 #   sent in the file.
 pane() {
-	echo "stty raw -echo; printf '$1'; exec cat -v >>'$2'"
+	echo "stty raw -echo; printf '$1'; exec cat -vu >>'$2'"
 }
 
 # A right-to-left line of a pane in the bidi mode, and a left-to-right one.
@@ -134,7 +134,6 @@ $TMUX2 bind -n F2 send-keys Left || exit 1
 typed "send-keys in a binding" '^[[C' F2
 $TMUX2 bind -n F4 if-shell -F 1 'send-keys C-Left' || exit 1
 typed "send-keys through if-shell" '^[[1;5C' F4
-$TMUX2 bind -n F3 send-keys || exit 1
 $TMUX2 bind -n Right send-keys || exit 1
 typed "send-keys of the key pressed" '^[[D' Right
 $TMUX2 unbind -n Right || exit 1
@@ -169,6 +168,7 @@ typed "empty RTL line, application cursor keys" '^[OC^[OD' Left Right
 # 6. A pane that is not laid out is left alone.
 start "$HE abc"
 option on
+shown "bidi-layout on" "abc $SHOWN"
 $TMUX2 set -p -t:.0 bidi-layout off || exit 1
 shown "bidi-layout off" "$HE abc"
 typed "bidi-layout off" '^[[D^[[C' Left Right
@@ -205,6 +205,8 @@ $TMUX2 splitw -d -v -t:.0 "$(pane "$LTR_LINE" "$KEYS2")" || exit 1
 $TMUX2 set -p -t:.1 bidi-layout on || exit 1
 $TMUX2 set -w bidi-swap-arrows on || exit 1
 $TMUX2 set -w synchronize-panes on || exit 1
+wait_for_text "$HE abc" $TMUX2 capturep -p -t:.0 ||
+	fail "synchronize-panes: first pane not ready"
 shown "synchronize-panes, RTL" "abc $SHOWN"
 wait_for_text "$HE" $TMUX2 capturep -p -t:.1 ||
 	fail "synchronize-panes: second pane not ready"
