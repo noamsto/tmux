@@ -2168,7 +2168,7 @@ window_pane_copy_paste(struct window_pane *wp, char *buf, size_t len)
 }
 
 static void
-window_pane_copy_key(struct window_pane *wp, key_code key)
+window_pane_copy_key(struct window_pane *wp, struct client *c, key_code key)
 {
 	struct window_pane	*loop;
 
@@ -2178,8 +2178,10 @@ window_pane_copy_key(struct window_pane *wp, key_code key)
 		    loop->fd != -1 &&
 		    (~loop->flags & PANE_INPUTOFF) &&
 		    window_pane_is_visible(loop) &&
-		    options_get_number(loop->options, "synchronize-panes"))
-			input_key_pane(loop, key, NULL);
+		    options_get_number(loop->options, "synchronize-panes")) {
+			input_key_pane(loop,
+			    window_pane_bidi_key(loop, c, key), NULL);
+		}
 	}
 }
 
@@ -2202,6 +2204,10 @@ window_pane_paste(struct window_pane *wp, key_code key, char *buf, size_t len)
 		window_pane_copy_paste(wp, buf, len);
 }
 
+/*
+ * Handle a key for a pane. A mode is given client c; otherwise c is the client
+ * that pressed the key, or NULL if it was not pressed.
+ */
 int
 window_pane_key(struct window_pane *wp, struct client *c, struct session *s,
     struct winlink *wl, key_code key, struct mouse_event *m)
@@ -2229,13 +2235,13 @@ window_pane_key(struct window_pane *wp, struct client *c, struct session *s,
 	if (wp->fd == -1 || wp->flags & PANE_INPUTOFF)
 		return (0);
 
-	if (input_key_pane(wp, key, m) != 0)
+	if (input_key_pane(wp, window_pane_bidi_key(wp, c, key), m) != 0)
 		return (-1);
 
 	if (KEYC_IS_MOUSE(key))
 		return (0);
 	if (options_get_number(wp->options, "synchronize-panes"))
-		window_pane_copy_key(wp, key);
+		window_pane_copy_key(wp, c, key);
 	return (0);
 }
 
