@@ -6770,6 +6770,24 @@ always
 or never
 .Pq Cm off .
 .Pp
+.It Xo Ic bidi\-swap\-arrows
+.Op Ic on | off
+.Xc
+When on, the Left and Right keys, with any modifiers, are swapped while the
+cursor is in right-to-left text of a pane that
+.Nm
+has laid out (see
+.Ic bidi\-layout )
+for the client they are pressed on, so they move the way the text is shown.
+The direction is that of the cursor's line, or of the text between the
+box-drawing borders around the cursor; quoted fields do not change it.
+Keys run through
+.Ic send\-keys
+by a key binding are swapped too, but those sent by
+.Ic send\-keys
+from the command line are not.
+The default is off.
+.Pp
 .It Ic cursor\-colour Ar colour
 Set the colour of the cursor.
 .Pp

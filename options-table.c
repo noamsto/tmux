@@ -1536,6 +1536,15 @@ const struct options_table_entry options_table[] = {
 		  "character (or the direction set by SCP if it has none)."
 	},
 
+	{ .name = "bidi-swap-arrows",
+	  .type = OPTIONS_TABLE_FLAG,
+	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
+	  .default_num = 0,
+	  .text = "Whether the Left and Right keys pressed on a client that "
+		  "shows the pane laid out are swapped while the cursor is in "
+		  "right-to-left text."
+	},
+
 	{ .name = "clock-mode-colour",
 	  .type = OPTIONS_TABLE_STRING,
 	  .scope = OPTIONS_TABLE_WINDOW,

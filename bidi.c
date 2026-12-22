@@ -80,6 +80,7 @@ struct bidi_line {
 	u_int		 sx;
 	u_int		*v2l;	/* logical column shown at each visual column */
 	int		*wc;	/* new first character of each column, or 0 */
+	char		*rtl;	/* whether each column's paragraph is RTL */
 };
 
 /* Characters of a line as fed to FriBidi. */
@@ -340,8 +341,15 @@ bidi_layout_run(FriBidiChar *str, u_int *col, u_int n, FriBidiParType base,
 		map[i] = i;
 	fribidi_get_bidi_types(str, n, types);
 	fribidi_get_bracket_types(str, n, types, btypes);
-	if (fribidi_get_par_embedding_levels_ex(types, btypes, n, &base,
-	    levels) == 0)
+	i = fribidi_get_par_embedding_levels_ex(types, btypes, n, &base,
+	    levels);
+	/* FriBidi has now replaced base with the direction it resolved. */
+	for (j = 0; j < n; j++) {
+		x = col[j];
+		if (x != UINT_MAX)
+			memset(bl->rtl + x, !!FRIBIDI_IS_RTL(base), width[x]);
+	}
+	if (i == 0)
 		goto place;
 	fribidi_get_joining_types(str, n, props);
 	fribidi_join_arabic(types, n, levels, props);
@@ -390,6 +398,7 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
 	bl->sx = sx;
 	bl->v2l = xcalloc(sx, sizeof *bl->v2l);
 	bl->wc = xcalloc(sx, sizeof *bl->wc);
+	bl->rtl = xcalloc(sx, sizeof *bl->rtl);
 	width = xcalloc(sx, sizeof *width);
 
 	/*
@@ -465,6 +474,8 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
 			    bl, &v);
 		}
 		if (i < n) {
+			memset(bl->rtl + col[i], !!FRIBIDI_IS_RTL(base),
+			    width[col[i]]);
 			for (w = 0; w < width[col[i]]; w++)
 				bl->v2l[v++] = col[i] + w;
 		}
@@ -483,6 +494,7 @@ bidi_free(struct bidi_line *bl)
 {
 	free(bl->v2l);
 	free(bl->wc);
+	free(bl->rtl);
 }
 
 /* Replace the first character of a cell. */
@@ -551,6 +563,27 @@ bidi_to_visual(struct screen *s, u_int py, int flags, u_int x)
 	return (v);
 }
 
+/*
+ * Is logical column x of line py in a right-to-left paragraph? A column after
+ * the line counts as the last one.
+ */
+static int
+bidi_is_rtl(struct screen *s, u_int py, int flags, u_int x)
+{
+	struct bidi_line	bl;
+	u_int			sx = screen_size_x(s);
+	int			rtl;
+
+	if (sx == 0)
+		return (0);
+	if (x >= sx)
+		x = sx - 1;
+	bidi_layout(s, py, flags, &bl);
+	rtl = bl.rtl[x];
+	bidi_free(&bl);
+	return (rtl);
+}
+
 /* Return the logical column shown at visual column v of line py. */
 u_int
 bidi_to_logical(struct screen *s, u_int py, int flags, u_int v)
@@ -566,6 +599,13 @@ bidi_to_logical(struct screen *s, u_int py, int flags, u_int v)
 	return (x);
 }
 #else
+static int
+bidi_is_rtl(__unused struct screen *s, __unused u_int py, __unused int flags,
+    __unused u_int x)
+{
+	return (0);
+}
+
 int
 window_pane_bidi(__unused struct window_pane *wp, __unused struct screen *s)
 {
@@ -593,3 +633,27 @@ bidi_to_logical(__unused struct screen *s, __unused u_int py,
 	return (v);
 }
 #endif
+
+/*
+ * Return the key to send to a pane for one pressed on client c (NULL if it was
+ * not pressed). With bidi-swap-arrows, Left and Right are swapped while the
+ * cursor is in right-to-left text that the client shows laid out.
+ */
+key_code
+window_pane_bidi_key(struct window_pane *wp, struct client *c, key_code key)
+{
+	struct screen	*s = wp->screen;
+	key_code	 onlykey = key & KEYC_MASK_KEY;
+	int		 flags;
+
+	if (c == NULL || (onlykey != KEYC_LEFT && onlykey != KEYC_RIGHT))
+		return (key);
+	if (!options_get_number(wp->options, "bidi-swap-arrows") ||
+	    !tty_has_bidi(&c->tty))
+		return (key);
+	flags = window_pane_bidi(wp, s);
+	if (flags == 0 || !bidi_is_rtl(s, s->cy, flags, s->cx))
+		return (key);
+	onlykey = (onlykey == KEYC_LEFT) ? KEYC_RIGHT : KEYC_LEFT;
+	return ((key & ~KEYC_MASK_KEY) | onlykey);
+}

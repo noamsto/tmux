@@ -73,6 +73,7 @@ cmd_send_keys_inject_key(struct cmdq_item *item, struct cmdq_item *after,
 	struct key_binding		*bd;
 	struct key_event		*event;
 	struct cmdq_item		*new_after = after;
+	key_code			 pressed;
 
 	if (args_has(args, 'K')) {
 		if (tc == NULL)
@@ -95,6 +96,11 @@ cmd_send_keys_inject_key(struct cmdq_item *item, struct cmdq_item *after,
 
 	wme = TAILQ_FIRST(&wp->modes);
 	if (wme == NULL || wme->mode->key_table == NULL) {
+		/* Run by a key binding, the key counts as pressed. */
+		pressed = cmdq_get_event(item)->key;
+		if (wme == NULL &&
+		    (pressed == KEYC_NONE || KEYC_IS_MOUSE(pressed)))
+			tc = NULL;
 		if (window_pane_key(wp, tc, s, wl, key, NULL) != 0)
 			return (NULL);
 		return (item);

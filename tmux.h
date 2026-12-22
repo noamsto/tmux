@@ -3134,6 +3134,7 @@ int	 window_pane_bidi(struct window_pane *, struct screen *);
 struct grid *bidi_get_line(struct screen *, u_int, int);
 u_int	 bidi_to_visual(struct screen *, u_int, int, u_int);
 u_int	 bidi_to_logical(struct screen *, u_int, int, u_int);
+key_code window_pane_bidi_key(struct window_pane *, struct client *, key_code);
 
 /* tty-draw.c */
 void	tty_draw_line(struct tty *, struct screen *, u_int, u_int, u_int,
