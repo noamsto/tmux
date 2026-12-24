@@ -2854,6 +2854,76 @@ automatically adjusts the size of the layout for the current window size.
 Note that a layout cannot be applied to a window with more panes than that
 from which the layout was originally defined.
 .Pp
+With the
+.Ic scroll\-layout
+window option, the panes of a window are instead laid out as columns on a strip
+which may be wider than the client.
+Each column keeps its own width and may hold panes split above and below each
+other.
+The window is as wide as the strip and each client shows part of it, moving its
+view as little as needed to show the whole column of the active pane (or
+centring it with
+.Ic scroll\-layout\-centre ) .
+Clients of different widths each have their own view.
+In this layout:
+.Bl -bullet
+.It
+.Ic split\-window
+.Fl h
+adds a new column after the pane's column (before it with
+.Fl b ,
+or at the end or start of the strip with
+.Fl f ) ;
+its width is the
+.Fl l
+size or
+.Ic scroll\-layout\-default\-width .
+.Ic split\-window
+.Fl fv
+spans the pane's column rather than the window.
+.It
+Killing the last pane in a column removes the column and the strip becomes
+narrower.
+.It
+Resizing a column with
+.Ic resize\-pane
+.Fl L ,
+.Fl R
+or
+.Fl x ,
+or by dragging its right border with the mouse, changes only that column and
+the width of the strip.
+.It
+A zoomed pane is as wide as the view, not the strip.
+.It
+Floating panes stay where they are on the strip and scroll with it; a new
+floating pane is sized from the view and placed in the view of the client which
+created it.
+.It
+Percentages of the width are of the view: the width the window would have
+without the scroll layout (see
+.Ic window\-size ) .
+A percentage includes one border, so that
+.Ar n
+columns of 100/\fIn\fP% fill the view.
+.It
+.Ic select\-layout
+lays out the panes across the whole strip.
+.El
+.Pp
+Turning
+.Ic scroll\-layout
+off fits the columns back into the window.
+The
+.Ic scroll\-column
+command moves between columns.
+The
+.Ic refresh\-client
+.Fl L
+and
+.Fl R
+flags move a client's view until the active pane or its column next changes.
+.Pp
 Commands related to windows and panes are as follows:
 .Bl -tag -width Ds
 .Tg breakp
@@ -4198,6 +4268,43 @@ lower) with
 or downward (numerically higher).
 .Fl Z
 keeps the window zoomed if it was zoomed.
+.It Xo Ic scroll\-column
+.Op Fl cLlRrWw
+.Op Fl t Ar target\-pane
+.Xc
+Move between or change the columns of a window with the
+.Ic scroll\-layout
+option.
+.Fl L
+and
+.Fl R
+make the most recently active pane in the column to the left or right of
+.Ar target\-pane
+the active pane.
+.Fl l
+and
+.Fl r
+swap the column of
+.Ar target\-pane
+with the column to its left or right.
+.Fl c
+centres the active column in the target client's view (or the view of every
+client showing the window if there is no target client).
+.Fl w
+sets the column to the next width in
+.Ic scroll\-layout\-widths
+wider than it, or the first;
+.Fl W
+to the last narrower than it, or the last.
+For example, to use the arrow keys with the Alt key:
+.Bd -literal -offset indent
+bind \-n M\-Left scroll\-column \-L
+bind \-n M\-Right scroll\-column \-R
+bind \-n M\-S\-Left scroll\-column \-l
+bind \-n M\-S\-Right scroll\-column \-r
+bind C scroll\-column \-c
+bind W scroll\-column \-w
+.Ed
 .Tg selectl
 .It Xo Ic select\-layout
 .Op Fl Enop
@@ -6847,6 +6954,39 @@ Set the text shown at the bottom of exited panes when
 .Ic remain\-on\-exit
 is enabled.
 .Pp
+.It Xo Ic scroll\-layout
+.Op Cm on | off
+.Xc
+Lay out the panes as columns on a strip which may be wider than the client; see
+.Sx WINDOWS AND PANES .
+.Pp
+.It Ic scroll\-layout\-animate Ar time
+Move a client's view of a scroll layout over
+.Ar time
+milliseconds, drawing at most about 60 frames a second.
+The default of zero moves the view at once.
+.Pp
+.It Xo Ic scroll\-layout\-centre
+.Op Cm on | off
+.Xc
+Centre the active column in the view rather than moving the view as little as
+needed to show it.
+.Pp
+.It Ic scroll\-layout\-default\-width Ar width
+Set the width of a new column, either in cells or as a percentage of the view
+such as
+.Ql 50% .
+.Pp
+.It Ic scroll\-layout\-widths Ar widths
+Set the comma-separated widths used by
+.Ic scroll\-column
+.Fl w
+and
+.Fl W ,
+each in cells or as a percentage of the view.
+The default is
+.Ql 33%,50%,67% .
+.Pp
 .It Xo Ic scroll\-on\-clear
 .Op Cm on | off
 .Xc
@@ -8000,6 +8140,9 @@ The following variables are available, where appropriate:
 .It Li "prev_window_index" Ta "" Ta "Index of previous window in W: loop"
 .It Li "rectangle_toggle" Ta "" Ta "1 if rectangle selection is activated"
 .It Li "refresh_active" Ta "" Ta "1 if copy mode refresh is active"
+.It Li "scroll_layout_left" Ta "" Ta "Columns of scroll layout not fully shown on the left"
+.It Li "scroll_layout_offset" Ta "" Ta "Offset of client view of scroll layout"
+.It Li "scroll_layout_right" Ta "" Ta "Columns of scroll layout not fully shown on the right"
 .It Li "scroll_position" Ta "" Ta "Scroll position in copy mode"
 .It Li "scroll_region_lower" Ta "" Ta "Bottom of scroll region in pane"
 .It Li "scroll_region_upper" Ta "" Ta "Top of scroll region in pane"

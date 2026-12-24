@@ -524,6 +524,7 @@ server_client_lost(struct client *c)
 	free(c->message_string);
 	if (event_initialized(&c->message_timer))
 		evtimer_del(&c->message_timer);
+	layout_scroll_stop(c);
 	prompt_free(c->prompt);
 
 	format_lost_client(c);
@@ -1519,6 +1520,12 @@ have_event:
 		c->tty.mouse_drag_release = NULL;
 		c->tty.mouse_scrolling_flag = 0;
 
+		/* The scroll layout view was held during the drag. */
+		if (c->session != NULL &&
+		    c->session->curw != NULL &&
+		    layout_scroll_active(c->session->curw->window))
+			tty_update_client_offset(c);
+
 		/*
 		 * End a mouse drag by passing a MouseDragEnd key corresponding
 		 * to the button that started the drag.
@@ -2379,11 +2386,15 @@ server_client_check_window_resize(struct window *w)
 	if (~w->flags & WINDOW_RESIZE)
 		return;
 
+	/*
+	 * The scroll layout's width does not depend on the clients, so it is
+	 * applied even if the window is not visible.
+	 */
 	TAILQ_FOREACH(wl, &w->winlinks, wentry) {
 		if (wl->session->attached != 0 && wl->session->curw == wl)
 			break;
 	}
-	if (wl == NULL)
+	if (wl == NULL && !layout_scroll_active(w))
 		return;
 
 	log_debug("%s: resizing window @%u", __func__, w->id);
@@ -2577,8 +2588,8 @@ server_client_prompt_cursor(struct client *c, struct window_pane *wp, int *mode,
 	*cx = px - ox;
 	*cy = py - oy;
 
-	r = window_visible_ranges(wp, *cx, *cy, 1, NULL);
-	if (window_position_is_visible(r, *cx)) {
+	r = window_visible_ranges(wp, px, py, 1, NULL);
+	if (window_position_is_visible(r, px)) {
 		if (status_at_line(c) == 0)
 			*cy += status_line_size(c);
 		if (status_side_at_column(c) == 0)
@@ -2688,8 +2699,10 @@ server_client_reset_state(struct client *c)
 				cx = wp->xoff + (int)px - (int)ox;
 				cy = wp->yoff + (int)s->cy - (int)oy;
 
-				r = window_visible_ranges(wp, cx, cy, 1, NULL);
-				if (!window_position_is_visible(r, cx))
+				/* Visible ranges are in window coordinates. */
+				r = window_visible_ranges(wp, cx + ox, cy + oy,
+				    1, NULL);
+				if (!window_position_is_visible(r, cx + ox))
 					cursor = 0;
 
 				if (window_pane_scrollbar_overlay_visible(wp)) {

@@ -60,6 +60,10 @@ resize_window(struct window *w, u_int sx, u_int sy, int xpixel, int ypixel)
 	if (zwp != NULL)
 		window_unzoom(w, 1);
 
+	/* The scroll layout decides the width, the clients only the height. */
+	if (layout_scroll_active(w))
+		sx = layout_scroll_width(w);
+
 	/* Resize the layout first. */
 	layout_resize(w, sx, sy);
 
@@ -386,6 +390,15 @@ recalculate_size(struct window *w, int now)
 	/* Look for a suitable client and get the new size. */
 	changed = clients_calculate_size(type, current, NULL, NULL, w,
 	    recalculate_size_skip_client, &sx, &sy, &xpixel, &ypixel);
+	if (changed) {
+		w->scroll_vsx = sx;
+		if (layout_scroll_active(w)) {
+			/* The view may change without the strip changing. */
+			if ((w->flags & WINDOW_ZOOMED) && layout_scroll_zoom(w))
+				server_redraw_window(w);
+			sx = layout_scroll_width(w);
+		}
+	}
 	if (xpixel == 0)
 		xpixel = DEFAULT_XPIXEL;
 	if (ypixel == 0)

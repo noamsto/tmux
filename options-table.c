@@ -1981,6 +1981,50 @@ const struct options_table_entry options_table[] = {
 		  "remain-on-exit is enabled."
 	},
 
+	{ .name = "scroll-layout",
+	  .type = OPTIONS_TABLE_FLAG,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_num = 0,
+	  .text = "Whether panes are laid out as columns on a strip which may "
+		  "be wider than the client, with the view following the "
+		  "active pane."
+	},
+
+	{ .name = "scroll-layout-animate",
+	  .type = OPTIONS_TABLE_NUMBER,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .minimum = 0,
+	  .maximum = 1000,
+	  .default_num = 0,
+	  .unit = "milliseconds",
+	  .text = "Time taken to move the view of a scroll layout, or 0 to "
+		  "move it at once."
+	},
+
+	{ .name = "scroll-layout-centre",
+	  .type = OPTIONS_TABLE_FLAG,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_num = 0,
+	  .text = "Whether the view of a scroll layout centres the active "
+		  "column rather than moving as little as possible."
+	},
+
+	{ .name = "scroll-layout-default-width",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_str = "50%",
+	  .text = "Width of a new column in a scroll layout, in cells or as a "
+		  "percentage of the view."
+	},
+
+	{ .name = "scroll-layout-widths",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_str = "33%,50%,67%",
+	  .text = "Column widths cycled through by 'scroll-column -w', in "
+		  "cells or as percentages of the view."
+	},
+
 	{ .name = "scroll-on-clear",
 	  .type = OPTIONS_TABLE_FLAG,
 	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,

@@ -1593,6 +1593,8 @@ struct window {
 	u_int			 new_xpixel;
 	u_int			 new_ypixel;
 
+	u_int			 scroll_vsx;
+
 	uint64_t		 redraw_scene_generation;
 
 	struct redraw_damages	 damage;
@@ -2413,6 +2415,24 @@ struct prompt_draw_data {
 	u_int			 prompt_line;
 };
 
+/* Client view of a window in scroll layout. */
+struct client_scroll {
+	void			*window;
+	u_int			 ox;
+	u_int			 pane;
+	u_int			 cx;
+	u_int			 csx;
+	u_int			 sx;
+	u_int			 wsx;
+	int			 centre;
+
+	struct event		 timer;
+	void			*anim_window;
+	u_int			 from;
+	u_int			 to;
+	uint64_t		 start;
+};
+
 /* Client connection. */
 struct client {
 	const char		*name;
@@ -2566,6 +2586,8 @@ struct client {
 	void			*pan_window;
 	u_int			 pan_ox;
 	u_int			 pan_oy;
+
+	struct client_scroll	 scroll;
 
 	struct client_files	 files;
 	u_int			 source_file_depth;
@@ -4122,6 +4144,8 @@ void		 layout_make_leaf(struct layout_cell *, struct window_pane *);
 void		 layout_make_node(struct layout_cell *, enum layout_type);
 int		 layout_cell_is_tiled(struct layout_cell *);
 int		 layout_cell_has_tiled_child(struct layout_cell *);
+u_int		 layout_cell_tree_minimum(struct window *, struct layout_cell *,
+		     struct layout_cell *, enum layout_type);
 int		 layout_add_horizontal_border(struct layout_cell *,
 		     struct layout_cell *, int);
 struct layout_cell *layout_fit(struct window *, int *);
@@ -4173,6 +4197,35 @@ int		 layout_split_floating_cell(struct layout_cell *,
 		     int, char **);
 int		 layout_remove_tile(struct window *, struct layout_cell *);
 int		 layout_insert_tile(struct window *, struct layout_cell *);
+
+/* layout-scroll.c */
+int		 layout_scroll_active(struct window *);
+u_int		 layout_scroll_width(struct window *);
+u_int		 layout_scroll_view_width(struct window *);
+u_int		 layout_scroll_client_offset(struct client *, struct window *);
+void		 layout_scroll_fit(struct window *);
+int		 layout_scroll_is_column(struct window *, struct layout_cell *);
+struct layout_cell *layout_scroll_column(struct window *,
+		     struct layout_cell *);
+struct layout_cell *layout_scroll_split(struct window_pane *, int, int);
+int		 layout_scroll_insert_column(struct window *,
+		     struct layout_cell *);
+void		 layout_scroll_resize_column(struct window *,
+		     struct layout_cell *, int);
+int		 layout_scroll_set_width(struct window *, struct layout_cell *,
+		     u_int);
+int		 layout_scroll_cycle_width(struct window *, struct layout_cell *,
+		     int);
+int		 layout_scroll_move_column(struct window *, struct layout_cell *,
+		     int);
+struct window_pane *layout_scroll_neighbour_pane(struct window *,
+		     struct window_pane *, int);
+int		 layout_scroll_zoom(struct window *);
+u_int		 layout_scroll_offset(struct client *, struct window *, u_int);
+u_int		 layout_scroll_animate(struct client *, u_int, u_int);
+void		 layout_scroll_stop(struct client *);
+void		 layout_scroll_centre(struct client *);
+void		 layout_scroll_hidden(struct client *, u_int *, u_int *);
 
 /* layout-custom.c */
 #define LAYOUT_CUSTOM_OLD_FORMAT 0x1
