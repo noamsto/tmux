@@ -148,11 +148,12 @@ $TMUX2 set -g side-status-format \
 	"#[range=window|0]$HE#[norange] #[range=window|1]$HE2" || exit 1
 check_has "side status right adjacent names" 0 "$HEV $HE2V"
 
-# 3. A pane border status line.
+# 3. A pane border status line. The B: prefix distinguishes this line from
+#    the previous side-status frame, which also contained the visual name.
 $TMUX2 set -g side-status off || exit 1
 $TMUX2 set -g pane-border-status top || exit 1
-$TMUX2 set -g pane-border-format '#W' || exit 1
-check_has "pane border status" 0 "$HEV"
+$TMUX2 set -g pane-border-format 'B:#W' || exit 1
+check_has "pane border status" 0 "B:$HEV"
 
 # 4. Two adjacent Hebrew window names in separate ranges stay in order.
 #    Without the range split they are one right-to-left run and swap.
@@ -162,6 +163,16 @@ $TMUX2 select-window -t:0 || exit 1
 $TMUX2 set -g status-format[0] \
 	"#[range=window|0]$HE#[norange] #[range=window|1]$HE2" || exit 1
 check_prefix "adjacent Hebrew names" 5 "$HEV $HE2V"
+
+# 4b. A message overlays one status line. The other line still shows the
+#     window names, so its ranges must still keep those names in order.
+$TMUX2 set -g status 2 || exit 1
+$TMUX2 set -g status-format[1] \
+	"#[range=window|0]$HE#[norange] #[range=window|1]$HE2" || exit 1
+check_prefix "status line 1 adjacent names" 5 "$HEV $HE2V"
+$TMUX2 display-message -d 5000 'hello' || exit 1
+check_prefix "message keeps other status line" 5 "$HEV $HE2V"
+$TMUX2 set -g status on || exit 1
 
 # 5. A mixed Latin and Hebrew row stays left aligned.
 $TMUX2 set -g status-format[0] "abc $HE" || exit 1

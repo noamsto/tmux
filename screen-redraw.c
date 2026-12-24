@@ -2277,8 +2277,9 @@ redraw_draw(struct client *c, struct window_pane *wp, int flags)
 				    c->session->curw->window->options);
 			}
 			if (style_ctx.bidi != 0 &&
-			    c->message_string == NULL &&
-			    i < STATUS_LINES_LIMIT) {
+			    i < STATUS_LINES_LIMIT &&
+			    (c->message_string == NULL ||
+			    i != status_prompt_line_at(c))) {
 				redraw_add_bidi_splits(
 				    &c->status.entries[i].ranges, UINT_MAX, 0,
 				    &split, &nsplit);
