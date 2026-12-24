@@ -1577,7 +1577,6 @@ redraw_draw_border_span(struct redraw_draw_ctx *dctx,
 		tty_puts(tty, REDRAW_START_ISOLATE);
 }
 
-/* Bidi flags for a status line: left-to-right base, unless layout is off. */
 static int
 redraw_status_bidi(struct options *oo)
 {
@@ -1590,7 +1589,7 @@ redraw_status_bidi(struct options *oo)
  * Add the edges of style ranges as bidi split columns. y is the row, or
  * UINT_MAX for a single-row list whose ranges are not filtered by row.
  * ox is added to each edge: side status ranges are stored from the format
- * origin, which is column 1 when the separator is on the left.
+ * origin, which is column 1 when the separator is on the right.
  */
 static void
 redraw_add_bidi_splits(struct style_ranges *srs, u_int y, u_int ox,

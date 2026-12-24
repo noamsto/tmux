@@ -148,8 +148,7 @@ $TMUX2 set -g side-status-format \
 	"#[range=window|0]$HE#[norange] #[range=window|1]$HE2" || exit 1
 check_has "side status right adjacent names" 0 "$HEV $HE2V"
 
-# 3. A pane border status line. The B: prefix distinguishes this line from
-#    the previous side-status frame, which also contained the visual name.
+# 3. A pane border status line.
 $TMUX2 set -g side-status off || exit 1
 $TMUX2 set -g pane-border-status top || exit 1
 $TMUX2 set -g pane-border-format 'B:#W' || exit 1

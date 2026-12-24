@@ -115,7 +115,6 @@ bidi_is_control(int wc)
 	    wc == 0x061c);				/* ALM */
 }
 
-/* Is column x the start of a status field? */
 static int
 bidi_is_split(const u_int *split, u_int nsplit, u_int x)
 {
