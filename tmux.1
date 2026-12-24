@@ -6769,6 +6769,20 @@ always
 .Pq Cm on
 or never
 .Pq Cm off .
+On such a terminal the status line, the side status line and pane border
+status lines are laid out too, with a left-to-right base direction: only
+right-to-left runs are reordered, in place, and the line keeps its alignment.
+Each
+.Ic range
+in the format is laid out on its own.
+.Cm off
+on the current window turns this off for the status line and the side status
+line; for a pane border status line it is that pane's option.
+.Ic bidi\-direction
+and
+.Ic bidi\-fields
+do not apply.
+While the status line shows a prompt it is not laid out.
 .Pp
 .It Xo Ic bidi\-swap\-arrows
 .Op Ic on | off

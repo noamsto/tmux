@@ -260,7 +260,8 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 	 * visual columns.
 	 */
 	if (style_ctx->bidi != 0 && tty_has_bidi(tty)) {
-		bidi = bidi_get_line(s, py, style_ctx->bidi);
+		bidi = bidi_get_line(s, py, style_ctx->bidi,
+		    style_ctx->bidi_split, style_ctx->bidi_nsplit);
 		if (bidi != NULL) {
 			gd = bidi;
 			py = 0;
