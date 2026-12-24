@@ -36,6 +36,8 @@
  * a paragraph of its own, so an RTL table row keeps its columns in place.
  * With bidi-fields, text between quotes is also laid out as a paragraph of
  * its own, in its own direction.
+ * With BIDI_STATUS the base direction is left to right and the given columns
+ * start a paragraph of their own, so a status field stays in its columns.
  */
 
 #ifdef HAVE_FRIBIDI
@@ -111,6 +113,19 @@ bidi_is_control(int wc)
 	return ((wc >= 0x2066 && wc <= 0x2069) ||	/* isolates */
 	    wc == 0x200e || wc == 0x200f ||		/* LRM, RLM */
 	    wc == 0x061c);				/* ALM */
+}
+
+/* Is column x the start of a status field? */
+static int
+bidi_is_split(const u_int *split, u_int nsplit, u_int x)
+{
+	u_int	i;
+
+	for (i = 0; i < nsplit; i++) {
+		if (split[i] == x)
+			return (1);
+	}
+	return (0);
 }
 
 /* Is this a box-drawing character with a vertical stroke (a table border)? */
@@ -384,7 +399,8 @@ place:
 
 /* Lay out line py of a screen. */
 static void
-bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
+bidi_layout(struct screen *s, u_int py, int flags, const u_int *split,
+    u_int nsplit, struct bidi_line *bl)
 {
 	struct grid_cell	  gc;
 	struct bidi_text	  bt = { 0 };
@@ -427,6 +443,12 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
 				bidi_add(&bt, wc, UINT_MAX);
 		}
 	}
+	if (flags & BIDI_STATUS) {
+		flags &= BIDI_LAYOUT|BIDI_STATUS;
+	} else {
+		split = NULL;
+		nsplit = 0;
+	}
 	if (flags & BIDI_FIELDS)
 		bidi_fields(&bt, flags);
 	str = bt.str;
@@ -458,11 +480,25 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
 		}
 	}
 
-	/* Borders stay at their columns; each run between them is laid out. */
+	/*
+	 * Borders stay at their columns; each run between them is laid out.
+	 * A status field also starts a run of its own, and its characters are
+	 * laid out with that run.
+	 */
 	v = 0;
-	for (a = 0, i = 0; i <= n; i++) {
-		if (i < n && (col[i] == UINT_MAX || !bidi_is_border(str[i])))
+	a = 0;
+	i = 0;
+	while (i <= n) {
+		if (i < n && col[i] == UINT_MAX) {
+			i++;
 			continue;
+		}
+		if (i < n &&
+		    !bidi_is_border(str[i]) &&
+		    (i == a || !bidi_is_split(split, nsplit, col[i]))) {
+			i++;
+			continue;
+		}
 		if (i > a) {
 			dir = base;
 			if ((flags & BIDI_AUTO) && (flags & BIDI_DOMINANT)) {
@@ -473,13 +509,16 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
 			bidi_layout_run(str + a, col + a, i - a, dir, width,
 			    bl, &v);
 		}
-		if (i < n) {
+		if (i < n && bidi_is_border(str[i])) {
 			memset(bl->rtl + col[i], !!FRIBIDI_IS_RTL(base),
 			    width[col[i]]);
 			for (w = 0; w < width[col[i]]; w++)
 				bl->v2l[v++] = col[i] + w;
-		}
-		a = i + 1;
+			a = ++i;
+		} else
+			a = i;
+		if (i == n)
+			break;
 	}
 
 	free(types);
@@ -520,14 +559,15 @@ bidi_set_first(struct grid_cell *gc, int wc)
 
 /* Return a one-line grid holding line py of a screen in visual order. */
 struct grid *
-bidi_get_line(struct screen *s, u_int py, int flags)
+bidi_get_line(struct screen *s, u_int py, int flags, const u_int *split,
+    u_int nsplit)
 {
 	struct bidi_line	 bl;
 	struct grid		*gd;
 	struct grid_cell	 gc;
 	u_int			 v, x;
 
-	bidi_layout(s, py, flags, &bl);
+	bidi_layout(s, py, flags, split, nsplit, &bl);
 	gd = grid_create(bl.sx, 1, 0);
 	for (v = 0; v < bl.sx; v++) {
 		x = bl.v2l[v];
@@ -554,7 +594,7 @@ bidi_to_visual(struct screen *s, u_int py, int flags, u_int x)
 		return (x);
 	if (x >= sx)
 		x = sx - 1;
-	bidi_layout(s, py, flags, &bl);
+	bidi_layout(s, py, flags, NULL, 0, &bl);
 	for (v = 0; v < bl.sx; v++) {
 		if (bl.v2l[v] == x)
 			break;
@@ -578,7 +618,7 @@ bidi_is_rtl(struct screen *s, u_int py, int flags, u_int x)
 		return (0);
 	if (x >= sx)
 		x = sx - 1;
-	bidi_layout(s, py, flags, &bl);
+	bidi_layout(s, py, flags, NULL, 0, &bl);
 	rtl = bl.rtl[x];
 	bidi_free(&bl);
 	return (rtl);
@@ -593,7 +633,7 @@ bidi_to_logical(struct screen *s, u_int py, int flags, u_int v)
 
 	if (v >= screen_size_x(s))
 		return (v);
-	bidi_layout(s, py, flags, &bl);
+	bidi_layout(s, py, flags, NULL, 0, &bl);
 	x = bl.v2l[v];
 	bidi_free(&bl);
 	return (x);
@@ -614,7 +654,7 @@ window_pane_bidi(__unused struct window_pane *wp, __unused struct screen *s)
 
 struct grid *
 bidi_get_line(__unused struct screen *s, __unused u_int py,
-    __unused int flags)
+    __unused int flags, __unused const u_int *split, __unused u_int nsplit)
 {
 	return (NULL);
 }

@@ -90,7 +90,7 @@ static int	tty_bidi_redraw(struct tty *, const struct tty_ctx *, u_int,
 	"\033_Gi=31,s=1,v=1,a=q,t=d,f=24,o=z;eJxjYGAAAAADAAE=\033\\"
 
 static struct tty_style_ctx tty_default_style_ctx = {
-	&grid_default_cell, NULL, 0, NULL, 0
+	&grid_default_cell, NULL, 0, NULL, 0, NULL, 0
 };
 
 void

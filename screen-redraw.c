@@ -1416,6 +1416,8 @@ redraw_draw_pane_span(struct redraw_draw_ctx *dctx,
 	style_ctx.palette = &wp->palette;
 	style_ctx.hyperlinks = s->hyperlinks;
 	style_ctx.bidi = window_pane_bidi(wp, s);
+	style_ctx.bidi_split = NULL;
+	style_ctx.bidi_nsplit = 0;
 
 	px = span->data.p.px + (x - dctx->side_left - span->x);
 	py = span->data.p.py;
@@ -1575,6 +1577,38 @@ redraw_draw_border_span(struct redraw_draw_ctx *dctx,
 		tty_puts(tty, REDRAW_START_ISOLATE);
 }
 
+/* Bidi flags for a status line: left-to-right base, unless layout is off. */
+static int
+redraw_status_bidi(struct options *oo)
+{
+	if (options_get_number(oo, "bidi-layout") == 0)
+		return (0);
+	return (BIDI_LAYOUT|BIDI_STATUS);
+}
+
+/*
+ * Add the edges of style ranges as bidi split columns. y is the row, or
+ * UINT_MAX for a single-row list whose ranges are not filtered by row.
+ * ox is added to each edge: side status ranges are stored from the format
+ * origin, which is column 1 when the separator is on the left.
+ */
+static void
+redraw_add_bidi_splits(struct style_ranges *srs, u_int y, u_int ox,
+    u_int **split, u_int *nsplit)
+{
+	struct style_range	*sr;
+
+	if (srs == NULL)
+		return;
+	TAILQ_FOREACH(sr, srs, entry) {
+		if (y != UINT_MAX && sr->y != y)
+			continue;
+		*split = xreallocarray(*split, *nsplit + 2, sizeof **split);
+		(*split)[(*nsplit)++] = sr->start + ox;
+		(*split)[(*nsplit)++] = sr->end + ox;
+	}
+}
+
 /* Draw a pane status span. */
 static void
 redraw_draw_status_span(struct redraw_draw_ctx *dctx,
@@ -1587,10 +1621,18 @@ redraw_draw_status_span(struct redraw_draw_ctx *dctx,
 	struct screen		*s = &wp->status_screen;
 	struct tty_style_ctx	 style_ctx = { 0 };
 	u_int			 px, sx = screen_size_x(s);
+	u_int			*split = NULL, nsplit = 0;
 
 	style_ctx.defaults = &grid_default_cell;
 	style_ctx.dim = wp->status_dim;
 	style_ctx.hyperlinks = s->hyperlinks;
+	style_ctx.bidi = redraw_status_bidi(wp->options);
+	if (style_ctx.bidi != 0) {
+		redraw_add_bidi_splits(&wp->border_status_line.ranges, UINT_MAX,
+		    0, &split, &nsplit);
+		style_ctx.bidi_split = split;
+		style_ctx.bidi_nsplit = nsplit;
+	}
 
 	px = span->data.st.offset + (x - dctx->side_left - span->x);
 	if (px < sx) {
@@ -1598,6 +1640,7 @@ redraw_draw_status_span(struct redraw_draw_ctx *dctx,
 			n = sx - px;
 		tty_draw_line(tty, s, px, 0, n, x, y, &style_ctx);
 	}
+	free(split);
 }
 
 /* Draw a scrollbar span. */
@@ -2055,7 +2098,9 @@ redraw_draw(struct client *c, struct window_pane *wp, int flags)
 	struct screen		*sl;
 	struct redraw_scene	*scene;
 	struct window_pane	*loop;
+	struct tty_style_ctx	 style_ctx;
 	u_int			 width, i, y, lines, side_width;
+	u_int			*split, nsplit;
 	int			 side_x;
 	struct redraw_span	*first;
 	int			 redraw;
@@ -2184,8 +2229,28 @@ redraw_draw(struct client *c, struct window_pane *wp, int flags)
 			else
 				y = 0;
 			for (i = 0; i < status_side_rows(c); i++) {
+				memset(&style_ctx, 0, sizeof style_ctx);
+				style_ctx.defaults = &grid_default_cell;
+				style_ctx.hyperlinks =
+				    c->side_status.screen.hyperlinks;
+				split = NULL;
+				nsplit = 0;
+				if (c->session != NULL &&
+				    c->session->curw != NULL) {
+					style_ctx.bidi = redraw_status_bidi(
+					    c->session->curw->window->options);
+				}
+				if (style_ctx.bidi != 0) {
+					redraw_add_bidi_splits(
+					    &c->side_status.ranges, i,
+					    c->session->sidestatusat == 1 ?
+					    1 : 0, &split, &nsplit);
+					style_ctx.bidi_split = split;
+					style_ctx.bidi_nsplit = nsplit;
+				}
 				tty_draw_line(tty, &c->side_status.screen, 0, i,
-				    side_width, side_x, y + i, NULL);
+				    side_width, side_x, y + i, &style_ctx);
+				free(split);
 			}
 		}
 	}
@@ -2199,8 +2264,31 @@ redraw_draw(struct client *c, struct window_pane *wp, int flags)
 		else
 			y = c->tty.sy - lines;
 		sl = c->status.active;
-		for (i = 0; i < lines; i++)
-			tty_draw_line(tty, sl, 0, i, tty->sx, 0, y + i, NULL);
+		for (i = 0; i < lines; i++) {
+			memset(&style_ctx, 0, sizeof style_ctx);
+			style_ctx.defaults = &grid_default_cell;
+			style_ctx.hyperlinks = sl->hyperlinks;
+			split = NULL;
+			nsplit = 0;
+			if (c->prompt == NULL &&
+			    c->session != NULL &&
+			    c->session->curw != NULL) {
+				style_ctx.bidi = redraw_status_bidi(
+				    c->session->curw->window->options);
+			}
+			if (style_ctx.bidi != 0 &&
+			    c->message_string == NULL &&
+			    i < STATUS_LINES_LIMIT) {
+				redraw_add_bidi_splits(
+				    &c->status.entries[i].ranges, UINT_MAX, 0,
+				    &split, &nsplit);
+				style_ctx.bidi_split = split;
+				style_ctx.bidi_nsplit = nsplit;
+			}
+			tty_draw_line(tty, sl, 0, i, tty->sx, 0, y + i,
+			    &style_ctx);
+			free(split);
+		}
 	}
 
 #ifdef ENABLE_IMAGES
